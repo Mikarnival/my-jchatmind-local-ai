@@ -5,3 +5,7 @@ spring:
       chat:
         options:
           model: llama3.1:8b
+
+billing:
+  api:
+    base-url: http://localhost:8000

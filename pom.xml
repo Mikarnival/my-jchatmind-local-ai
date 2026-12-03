@@ -72,6 +72,12 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- HTTP client for Telecom Billing API -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+
         <!-- Cucumber step definitions -->
         <dependency>
             <groupId>io.cucumber</groupId>
