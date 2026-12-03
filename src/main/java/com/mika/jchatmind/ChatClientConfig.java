@@ -9,7 +9,9 @@ import org.springframework.context.annotation.Configuration;
 public class ChatClientConfig {
 
     @Bean("llama3.1:8b")
-    public ChatClient llamaChatClient(OllamaChatModel ollamaChatModel) {
+    public ChatClient llamaChatClient(
+            OllamaChatModel ollamaChatModel
+    ) {
         return ChatClient.create(ollamaChatModel);
     }
 }
