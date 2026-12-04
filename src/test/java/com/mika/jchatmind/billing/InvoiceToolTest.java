@@ -16,6 +16,9 @@ class InvoiceToolTest {
         BillingClient billingClient =
                 mock(BillingClient.class);
 
+        InvoiceComparisonService comparisonService =
+                mock(InvoiceComparisonService.class);
+
         InvoiceDto expectedInvoice = new InvoiceDto(
                 "INV-1002",
                 "CUST-002",
@@ -30,8 +33,10 @@ class InvoiceToolTest {
         when(billingClient.getInvoice("INV-1002"))
                 .thenReturn(expectedInvoice);
 
-        InvoiceTool invoiceTool =
-                new InvoiceTool(billingClient);
+        InvoiceTool invoiceTool = new InvoiceTool(
+                billingClient,
+                comparisonService
+        );
 
         // Act
         InvoiceDto actual =
@@ -41,5 +46,43 @@ class InvoiceToolTest {
         assertEquals(expectedInvoice, actual);
 
         verify(billingClient).getInvoice("INV-1002");
+        verifyNoInteractions(comparisonService);
+    }
+
+    @Test
+    void shouldDelegateComparisonToService() {
+
+        // Arrange
+        BillingClient billingClient =
+                mock(BillingClient.class);
+
+        InvoiceComparisonService comparisonService =
+                mock(InvoiceComparisonService.class);
+
+        InvoiceComparison expected =
+                mock(InvoiceComparison.class);
+
+        when(comparisonService.compare(
+                "INV-1001", "INV-1002"
+        )).thenReturn(expected);
+
+        InvoiceTool invoiceTool = new InvoiceTool(
+                billingClient,
+                comparisonService
+        );
+
+        // Act
+        InvoiceComparison actual =
+                invoiceTool.compareInvoices(
+                        "INV-1001", "INV-1002"
+                );
+
+        // Assert
+        assertSame(expected, actual);
+
+        verify(comparisonService, times(1))
+                .compare("INV-1001", "INV-1002");
+
+        verifyNoInteractions(billingClient);
     }
 }

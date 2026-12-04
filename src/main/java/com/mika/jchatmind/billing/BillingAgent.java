@@ -4,8 +4,14 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
+import java.util.regex.Pattern;
+
 @Service
 public class BillingAgent {
+
+    private static final Pattern INVOICE_ID_PATTERN =
+            Pattern.compile("\\bINV-\\d+\\b",
+                    Pattern.CASE_INSENSITIVE);
 
     private final ChatClient chatClient;
     private final InvoiceTool invoiceTool;
@@ -26,18 +32,35 @@ public class BillingAgent {
             );
         }
 
-        return chatClient.prompt()
+        var request = chatClient.prompt()
                 .system("""
                         You are a telecom billing assistant.
-                        Use the getInvoice tool when you need
-                        invoice data.
-                        Do not invent invoice amounts or statuses.
-                        If the user asks a general question,
-                        answer without calling the tool.
+
+                        Available tools:
+                        - getInvoice: retrieve one specific invoice.
+                        - compareInvoices: compare two specific invoices.
+
+                        For one invoice, use getInvoice.
+                        To compare two invoices, use compareInvoices.
+
+                        Never invent invoice IDs, amounts,
+                        statuses or currencies.
+                        If currency is missing, do not assume one.
+
+                        Answer general questions without tools.
                         """)
-                .user(userInput)
-                .tools(invoiceTool)
-                .call()
-                .content();
+                .user(userInput);
+
+        // Only expose tools if the request contains an invoice ID
+        if (containsInvoiceId(userInput)) {
+            request.tools(invoiceTool);
+        }
+
+        return request.call().content();
+    }
+
+    static boolean containsInvoiceId(String input) {
+        return input != null &&
+                INVOICE_ID_PATTERN.matcher(input).find();
     }
 }

@@ -64,4 +64,32 @@ class BillingAgentIntegrationTest {
 
         System.out.println("General answer: " + answer);
     }
+
+    @Test
+    void shouldUseComparisonToolForTwoInvoices() {
+
+        // Arrange
+        String question = """
+            Compare invoice INV-1001 and invoice INV-1002.
+            What is the difference between their amounts?
+            """;
+
+        // Act
+        String answer = billingAgent.chat(question);
+
+        // Assert: final answer
+        assertNotNull(answer);
+        assertFalse(answer.isBlank());
+
+        // Assert: correct tool and arguments
+        verify(invoiceTool, times(1))
+                .compareInvoices("INV-1001", "INV-1002");
+
+        // Assert: no direct getInvoice tool call
+        verify(invoiceTool, never())
+                .getInvoice(anyString());
+
+        System.out.println("Comparison answer: " + answer);
+    }
+
 }
