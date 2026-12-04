@@ -1,11 +1,14 @@
+
 package com.mika.jchatmind.billing;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 @SpringBootTest
 @EnabledIfEnvironmentVariable(
@@ -17,30 +20,48 @@ class BillingAgentIntegrationTest {
     @Autowired
     private BillingAgent billingAgent;
 
+    @MockitoSpyBean
+    private InvoiceTool invoiceTool;
+
     @Test
-    void shouldAnswerUsingInvoiceData() {
+    void shouldCallInvoiceToolForBillingQuestion() {
 
-        String answer = billingAgent.chat(
-                "Look up invoice INV-1002. " +
-                        "What is its amount and payment status?"
-        );
+        // Arrange
+        String question =
+                "Look up invoice INV-1002 using the invoice tool. " +
+                        "What is its amount and payment status?";
 
-        System.out.println("Agent answer: " + answer);
+        // Act
+        String answer = billingAgent.chat(question);
 
+        // Assert: final response
         assertNotNull(answer);
         assertFalse(answer.isBlank());
+
+        // Assert: tool invocation
+        verify(invoiceTool, times(1))
+                .getInvoice("INV-1002");
+
+        System.out.println("Agent answer: " + answer);
     }
 
     @Test
-    void shouldAnswerGeneralQuestion() {
+    void shouldNotCallInvoiceToolForGeneralQuestion() {
 
-        String answer = billingAgent.chat(
-                "What is an invoice?"
-        );
+        // Arrange
+        String question = "What is an invoice?";
 
-        System.out.println("General answer: " + answer);
+        // Act
+        String answer = billingAgent.chat(question);
 
+        // Assert: final response
         assertNotNull(answer);
         assertFalse(answer.isBlank());
+
+        // Assert: no tool invocation
+        verify(invoiceTool, never())
+                .getInvoice(anyString());
+
+        System.out.println("General answer: " + answer);
     }
 }
