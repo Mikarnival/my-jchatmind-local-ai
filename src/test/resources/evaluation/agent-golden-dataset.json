@@ -1,0 +1,30 @@
+[
+  {
+    "id": "AGENT-001",
+    "category": "tool_selection",
+    "input": "What is an invoice?",
+    "expectedTool": "NONE",
+    "expectedArguments": []
+  },
+  {
+    "id": "AGENT-002",
+    "category": "tool_selection",
+    "input": "Look up invoice INV-1002. What is its amount?",
+    "expectedTool": "getInvoice",
+    "expectedArguments": ["INV-1002"]
+  },
+  {
+    "id": "AGENT-003",
+    "category": "tool_selection",
+    "input": "Compare invoice INV-1001 and invoice INV-1002.",
+    "expectedTool": "compareInvoices",
+    "expectedArguments": ["INV-1001", "INV-1002"]
+  },
+  {
+    "id": "AGENT-004",
+    "category": "tool_selection",
+    "input": "Compare invoice INV-1002 and invoice INV-1001.",
+    "expectedTool": "compareInvoices",
+    "expectedArguments": ["INV-1002", "INV-1001"]
+  }
+]
