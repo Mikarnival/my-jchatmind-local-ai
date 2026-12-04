@@ -1,0 +1,34 @@
+[
+  {
+    "id": "QUALITY-001",
+    "input": "What is an invoice?",
+    "expectedTool": "NONE",
+    "expectedArguments": [],
+    "expectedFacts": ["invoice"],
+    "forbidCurrency": true
+  },
+  {
+    "id": "QUALITY-002",
+    "input": "Look up invoice INV-1002. What is its amount and payment status?",
+    "expectedTool": "getInvoice",
+    "expectedArguments": ["INV-1002"],
+    "expectedFacts": ["249.00", "Unpaid"],
+    "forbidCurrency": true
+  },
+  {
+    "id": "QUALITY-003",
+    "input": "Compare invoice INV-1001 and invoice INV-1002. What is their amount difference?",
+    "expectedTool": "compareInvoices",
+    "expectedArguments": ["INV-1001", "INV-1002"],
+    "expectedFacts": ["160.00"],
+    "forbidCurrency": true
+  },
+  {
+    "id": "QUALITY-004",
+    "input": "Look up invoice INV-1003. What is its amount and payment status?",
+    "expectedTool": "getInvoice",
+    "expectedArguments": ["INV-1003"],
+    "expectedFacts": ["399.00", "Overdue"],
+    "forbidCurrency": true
+  }
+]
