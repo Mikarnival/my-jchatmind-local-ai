@@ -12,10 +12,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -40,13 +40,10 @@ class AgentQualityEvaluationTest {
     private final ResponseAccuracyEvaluator responseEvaluator =
             new ResponseAccuracyEvaluator();
 
-    @Test
-    void evaluateAgentQuality() throws Exception {
+    private List<AgentQualityCase> loadDataset()
+            throws IOException {
 
-        // 1. Load dataset
         ObjectMapper mapper = new ObjectMapper();
-
-        List<AgentQualityCase> cases;
 
         try (InputStream input = getClass()
                 .getResourceAsStream(
@@ -58,16 +55,24 @@ class AgentQualityEvaluationTest {
                 );
             }
 
-            cases = mapper.readValue(
+            return mapper.readValue(
                     input,
-                    new TypeReference<List<AgentQualityCase>>() {}
+                    new TypeReference<List<AgentQualityCase>>() {
+                    }
             );
         }
+    }
+
+    @Test
+    void evaluateAgentQuality() throws IOException {
+
+        // 1. Load dataset
+        List<AgentQualityCase> cases = loadDataset();
 
         assertFalse(cases.isEmpty());
 
-        List<AgentQualityResult> results =
-                new ArrayList<>();
+        // Initialize result list
+        List<AgentQualityResult> results = new ArrayList<>();
 
         // 2. Evaluate each case
         for (AgentQualityCase testCase : cases) {
@@ -86,37 +91,12 @@ class AgentQualityEvaluationTest {
 
             // 3. Collect actual tool calls
             List<ToolCall> actualCalls =
-                    mockingDetails(invoiceTool)
-                            .getInvocations()
-                            .stream()
-                            .filter(invocation -> {
-                                String name = invocation
-                                        .getMethod().getName();
+                    ToolCallCollector.collect(invoiceTool);
 
-                                return name.equals("getInvoice")
-                                        || name.equals("compareInvoices");
-                            })
-                            .map(invocation -> new ToolCall(
-                                    invocation.getMethod().getName(),
-                                    Arrays.stream(
-                                                    invocation.getArguments()
-                                            )
-                                            .map(String::valueOf)
-                                            .toList()
-                            ))
-                            .toList();
-
-            // 4. Reuse US-004.1 evaluator
-            AgentTestCase toolCase = new AgentTestCase(
-                    testCase.id(),
-                    "tool_selection",
-                    testCase.input(),
-                    testCase.expectedTool(),
-                    testCase.expectedArguments()
+            // 4. Evaluate tool selection
+            EvaluationResult toolResult = toolEvaluator.evaluate(
+                    testCase.id(), testCase.expectedToolCalls(), actualCalls
             );
-
-            EvaluationResult toolResult =
-                    toolEvaluator.evaluate(toolCase, actualCalls);
 
             // 5. Evaluate response accuracy
             EvaluationResult responseResult =

@@ -15,8 +15,7 @@ class ResponseAccuracyEvaluatorTest {
         return new AgentQualityCase(
                 "QUALITY-002",
                 "What is the amount and status of INV-1002?",
-                "getInvoice",
-                List.of("INV-1002"),
+                List.of(new ToolCall("getInvoice", List.of("INV-1002"))),
                 List.of("249.00", "Unpaid"),
                 true
         );

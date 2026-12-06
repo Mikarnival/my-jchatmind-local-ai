@@ -16,7 +16,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.io.InputStream;
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -86,30 +85,13 @@ class AgentEvaluationTest {
 
         // Collect actual tool invocations
         List<ToolCall> actualCalls =
-                mockingDetails(invoiceTool)
-                        .getInvocations()
-                        .stream()
-                        .filter(invocation -> {
-                            String name = invocation
-                                    .getMethod()
-                                    .getName();
-
-                            return name.equals("getInvoice")
-                                    || name.equals("compareInvoices");
-                        })
-                        .map(invocation -> new ToolCall(
-                                invocation.getMethod().getName(),
-                                Arrays.stream(
-                                                invocation.getArguments()
-                                        )
-                                        .map(String::valueOf)
-                                        .toList()
-                        ))
-                        .toList();
+                ToolCallCollector.collect(invoiceTool);
 
         // Evaluate
         EvaluationResult result =
-                evaluator.evaluate(testCase, actualCalls);
+                evaluator.evaluate(
+                        testCase.id(), testCase.expectedToolCalls(), actualCalls
+                );
 
         // Report
         System.out.println("----------------------");
