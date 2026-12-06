@@ -5,8 +5,7 @@ import java.util.List;
 public record AgentQualityCase(
         String id,
         String input,
-        String expectedTool,
-        List<String> expectedArguments,
+        List<ToolCall> expectedToolCalls,
         List<String> expectedFacts,
         boolean forbidCurrency
 ) {}

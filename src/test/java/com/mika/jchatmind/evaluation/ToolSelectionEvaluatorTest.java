@@ -18,8 +18,7 @@ class ToolSelectionEvaluatorTest {
                 "AGENT-002",
                 "tool_selection",
                 "Look up INV-1002",
-                "getInvoice",
-                List.of("INV-1002")
+                List.of(new ToolCall("getInvoice", List.of("INV-1002")))
         );
 
         List<ToolCall> actualCalls = List.of(
@@ -30,7 +29,9 @@ class ToolSelectionEvaluatorTest {
         );
 
         EvaluationResult result =
-                evaluator.evaluate(testCase, actualCalls);
+                evaluator.evaluate(
+                        testCase.id(), testCase.expectedToolCalls(), actualCalls
+                );
 
         assertTrue(result.passed());
         assertEquals(1.0, result.score());
@@ -43,7 +44,6 @@ class ToolSelectionEvaluatorTest {
                 "AGENT-001",
                 "tool_selection",
                 "What is an invoice?",
-                "NONE",
                 List.of()
         );
 
@@ -55,7 +55,9 @@ class ToolSelectionEvaluatorTest {
         );
 
         EvaluationResult result =
-                evaluator.evaluate(testCase, actualCalls);
+                evaluator.evaluate(
+                        testCase.id(), testCase.expectedToolCalls(), actualCalls
+                );
 
         assertFalse(result.passed());
         assertEquals(0.0, result.score());
@@ -68,8 +70,9 @@ class ToolSelectionEvaluatorTest {
                 "AGENT-004",
                 "tool_selection",
                 "Compare INV-1002 and INV-1001",
-                "compareInvoices",
-                List.of("INV-1002", "INV-1001")
+                List.of(new ToolCall(
+                        "compareInvoices", List.of("INV-1002", "INV-1001")
+                ))
         );
 
         List<ToolCall> actualCalls = List.of(
@@ -80,8 +83,49 @@ class ToolSelectionEvaluatorTest {
         );
 
         EvaluationResult result =
-                evaluator.evaluate(testCase, actualCalls);
+                evaluator.evaluate(
+                        testCase.id(), testCase.expectedToolCalls(), actualCalls
+                );
 
         assertFalse(result.passed());
+    }
+    @Test
+    void shouldPassWhenNoToolCallsAreExpectedOrActual() {
+        assertTrue(evaluator.evaluate("NONE", List.of(), List.of()).passed());
+    }
+
+    @Test
+    void shouldStrictlyCompareMultipleExpectedToolCalls() {
+        ToolCall first = new ToolCall("getInvoice", List.of("INV-1001"));
+        ToolCall second = new ToolCall("getInvoice", List.of("INV-1002"));
+        List<ToolCall> expectedCalls = List.of(first, second);
+        List<ToolCall> actualCalls = List.of(
+                new ToolCall("getInvoice", List.of("INV-1001")),
+                new ToolCall("getInvoice", List.of("INV-1002"))
+        );
+
+        EvaluationResult result = evaluator.evaluate(
+                "MULTI-001", expectedCalls, actualCalls
+        );
+
+        assertAll(
+                () -> assertTrue(result.passed()),
+                () -> assertEquals(1.0, result.score()),
+                () -> assertEquals("MULTI-001", result.testId()),
+                () -> assertFalse(evaluator.evaluate(
+                        "ORDER", expectedCalls, List.of(second, first)
+                ).passed()),
+                () -> assertFalse(evaluator.evaluate(
+                        "MISSING", expectedCalls, List.of(first)
+                ).passed()),
+                () -> assertFalse(evaluator.evaluate(
+                        "EXTRA", expectedCalls, List.of(first, second, second)
+                ).passed()),
+                () -> assertFalse(evaluator.evaluate(
+                        "NAME", expectedCalls, List.of(
+                                first, new ToolCall("otherTool", second.arguments())
+                        )
+                ).passed())
+        );
     }
 }

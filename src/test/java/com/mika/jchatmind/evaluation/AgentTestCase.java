@@ -6,6 +6,5 @@ public record AgentTestCase(
         String id,
         String category,
         String input,
-        String expectedTool,
-        List<String> expectedArguments
+        List<ToolCall> expectedToolCalls
 ) {}
