@@ -5,6 +5,10 @@ spring:
       chat:
         options:
           model: llama3.1:8b
+      embedding:
+        options:
+          model: nomic-embed-text
+          truncate: false
 
 billing:
   api:
