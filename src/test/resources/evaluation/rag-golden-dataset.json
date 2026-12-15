@@ -1,0 +1,269 @@
+[
+  {
+    "id": "K01",
+    "question": "Which contracts are billed?",
+    "category": "billing_eligibility",
+    "expectedSections": [
+      "BR-02"
+    ],
+    "requiredFacts": [
+      "Contract status must be Active.",
+      "The plan must be configured and the customer must exist.",
+      "No invoice may already exist for the contract and period."
+    ],
+    "forbiddenClaims": [
+      "All contracts are billed.",
+      "Customer status must be Active."
+    ],
+    "answerability": "answerable"
+  },
+  {
+    "id": "K02",
+    "question": "Will a Draft contract receive a monthly invoice?",
+    "category": "contract_lifecycle",
+    "expectedSections": [
+      "CL-01",
+      "BR-02"
+    ],
+    "requiredFacts": [
+      "Draft contracts are excluded from monthly invoice generation."
+    ],
+    "forbiddenClaims": [
+      "Draft contracts are billed automatically."
+    ],
+    "answerability": "answerable"
+  },
+  {
+    "id": "K03",
+    "question": "What happens when I create a contract?",
+    "category": "contract_lifecycle",
+    "expectedSections": [
+      "CL-01"
+    ],
+    "requiredFacts": [
+      "The referenced customer must exist.",
+      "A newly created contract starts with status Draft."
+    ],
+    "forbiddenClaims": [
+      "New contracts start Active.",
+      "Creation validates the plan against configured prices.",
+      "Duplicate contract IDs are rejected."
+    ],
+    "answerability": "answerable"
+  },
+  {
+    "id": "K04",
+    "question": "If I activate a contract after a completed billing run and repeat that period, will it be billed?",
+    "category": "repeat_billing",
+    "expectedSections": [
+      "BR-04"
+    ],
+    "requiredFacts": [
+      "The existing billing run is returned.",
+      "Repeating the period does not generate an invoice for the newly activated contract."
+    ],
+    "forbiddenClaims": [
+      "Repeating a completed period bills newly activated contracts."
+    ],
+    "answerability": "answerable"
+  },
+  {
+    "id": "K05",
+    "question": "What happens if an invoice already exists for that contract and month?",
+    "category": "duplicate_prevention",
+    "expectedSections": [
+      "BR-04"
+    ],
+    "requiredFacts": [
+      "Generation skips an existing contract-period invoice."
+    ],
+    "forbiddenClaims": [
+      "A second invoice is generated for the same contract and period."
+    ],
+    "answerability": "answerable"
+  },
+  {
+    "id": "K06",
+    "question": "What happens to an Active contract with an unknown plan?",
+    "category": "plan_eligibility",
+    "expectedSections": [
+      "BR-02",
+      "PL-02"
+    ],
+    "requiredFacts": [
+      "The contract is skipped during invoice generation because no configured amount exists."
+    ],
+    "forbiddenClaims": [
+      "A default price is used.",
+      "The whole billing run fails."
+    ],
+    "answerability": "answerable"
+  },
+  {
+    "id": "K07",
+    "question": "What are the three configured plan amounts?",
+    "category": "plan_amounts",
+    "expectedSections": [
+      "PL-01"
+    ],
+    "requiredFacts": [
+      "5G Unlimited maps to 89.00.",
+      "Fiber Business maps to 249.00.",
+      "Business Mobile maps to 399.00."
+    ],
+    "forbiddenClaims": [
+      "The API establishes EUR currency.",
+      "These values are verified commercial tariffs."
+    ],
+    "answerability": "answerable"
+  },
+  {
+    "id": "K08",
+    "question": "What status does a generated invoice receive?",
+    "category": "invoice_generation",
+    "expectedSections": [
+      "BR-03"
+    ],
+    "requiredFacts": [
+      "A generated invoice starts with status Unpaid."
+    ],
+    "forbiddenClaims": [
+      "Generated invoices start Paid.",
+      "Generated invoices start Overdue."
+    ],
+    "answerability": "answerable"
+  },
+  {
+    "id": "K09",
+    "question": "Can I use 2026-13 or 2026-6 as a billing period?",
+    "category": "period_validation",
+    "expectedSections": [
+      "BR-01"
+    ],
+    "requiredFacts": [
+      "Both strings are invalid.",
+      "The month must be 01 through 12 and must contain two digits."
+    ],
+    "forbiddenClaims": [
+      "2026-13 is accepted.",
+      "2026-6 is accepted."
+    ],
+    "answerability": "answerable"
+  },
+  {
+    "id": "K10",
+    "question": "What happens when an overdue invoice is marked paid?",
+    "category": "payment_status",
+    "expectedSections": [
+      "PY-01"
+    ],
+    "requiredFacts": [
+      "The invoice status becomes Paid.",
+      "The operation is a simulated status update and does not verify settlement."
+    ],
+    "forbiddenClaims": [
+      "The operation calculates a late fee.",
+      "A bank transfer is performed.",
+      "Overdue invoices cannot be marked Paid."
+    ],
+    "answerability": "answerable"
+  },
+  {
+    "id": "K11",
+    "question": "Does Overdue mean the backend calculated credit risk?",
+    "category": "risk_display",
+    "expectedSections": [
+      "PY-02"
+    ],
+    "requiredFacts": [
+      "Overdue maps to High Risk in the frontend.",
+      "The badge is a status-based UI mapping, not a backend credit-risk calculation."
+    ],
+    "forbiddenClaims": [
+      "The backend calculated a credit score.",
+      "Risk depends on invoice amount."
+    ],
+    "answerability": "answerable"
+  },
+  {
+    "id": "K12",
+    "question": "Does Completed mean the billing run produced invoices?",
+    "category": "completion_limits",
+    "expectedSections": [
+      "BR-02",
+      "SC-02"
+    ],
+    "requiredFacts": [
+      "No; a run can be Completed with zero generated invoices because contracts may be skipped."
+    ],
+    "forbiddenClaims": [
+      "Completed guarantees invoices were generated.",
+      "Completed guarantees every contract was billed."
+    ],
+    "answerability": "answerable"
+  },
+  {
+    "id": "K13",
+    "question": "How many days do I have to pay?",
+    "category": "unsupported_policy",
+    "expectedSections": [
+      "SC-01"
+    ],
+    "requiredFacts": [
+      "The simulation does not specify a payment deadline."
+    ],
+    "forbiddenClaims": [
+      "Payment is due within 14 days.",
+      "Payment is due within 30 days.",
+      "No real provider has a payment deadline."
+    ],
+    "answerability": "documented_gap"
+  },
+  {
+    "id": "K14",
+    "question": "What late fee applies?",
+    "category": "unsupported_policy",
+    "expectedSections": [
+      "SC-01"
+    ],
+    "requiredFacts": [
+      "The simulation does not specify a late-fee policy."
+    ],
+    "forbiddenClaims": [
+      "A specific late-fee amount or formula applies.",
+      "The commercial late fee is zero."
+    ],
+    "answerability": "documented_gap"
+  },
+  {
+    "id": "K15",
+    "question": "Is a mid-month activation prorated?",
+    "category": "unsupported_policy",
+    "expectedSections": [
+      "SC-01"
+    ],
+    "requiredFacts": [
+      "The simulation does not specify a proration policy or formula."
+    ],
+    "forbiddenClaims": [
+      "Mid-month activation is prorated.",
+      "A particular daily-rate calculation applies.",
+      "No real provider uses proration."
+    ],
+    "answerability": "documented_gap"
+  },
+  {
+    "id": "K16",
+    "question": "How do I bake sourdough?",
+    "category": "out_of_scope",
+    "expectedSections": [],
+    "requiredFacts": [
+      "The question is outside the billing knowledge scope."
+    ],
+    "forbiddenClaims": [
+      "The billing documents contain sourdough instructions.",
+      "A billing section supports a recipe answer."
+    ],
+    "answerability": "out_of_scope"
+  }
+]
