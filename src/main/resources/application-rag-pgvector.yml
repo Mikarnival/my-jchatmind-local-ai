@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: ${RAG_DB_URL:jdbc:postgresql://localhost:5433/jchatmind_rag}
+    username: ${RAG_DB_USERNAME}
+    password: ${RAG_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 4
+  sql:
+    init:
+      mode: never
+
+rag:
+  pgvector:
+    chunking-configuration: section
+    document-prefix: "search_document: "

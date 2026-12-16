@@ -13,3 +13,12 @@ spring:
 billing:
   api:
     base-url: http://localhost:8000
+
+---
+# Adding JDBC must not require a database for existing chat and unit-test usage.
+spring:
+  config:
+    activate:
+      on-profile: "!rag-pgvector"
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
