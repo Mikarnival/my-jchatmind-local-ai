@@ -2,7 +2,7 @@
 
 JChatMind is a Java application and hands-on LLM Engineering / AI Quality Engineering project. It combines local LLM chat, conversation memory, a telecom Billing Agent with tool calling, evaluation datasets, and a manually implemented RAG foundation.
 
-The current RAG workflow loads Markdown, chunks it, generates real embeddings, persists them in PostgreSQL, and retrieves evidence through native pgvector SQL. RAG answer generation and Billing Agent integration are future work.
+The current RAG workflow loads Markdown, chunks it, generates real embeddings, persists them in PostgreSQL, retrieves evidence through native pgvector SQL, and builds explicit prompts for basic grounded generation. RAG generation remains separate from the Billing Agent.
 
 ## Technology stack
 
@@ -71,6 +71,28 @@ flowchart LR
 - Persistent VECTOR(768) storage, parameterized JDBC field mapping, transactional UPSERT, and compatibility checks.
 - Exact SQL semantic search with Top-K, optional minimum cosine similarity, required model/chunking/prefix filters, optional document filter, and ID ordering to break distance ties.
 - Separate deterministic tests, opt-in PostgreSQL tests, and opt-in real Ollama experiments.
+- Basic RAG answers with bounded context, inspectable prompts, source labels, citation-ID validation, and separate retrieval/generation timings.
+
+### Basic RAG generation
+
+```mermaid
+flowchart LR
+    Question --> Rag[RagService]
+    Rag --> Retrieval[Existing RetrievalService / pgvector]
+    Retrieval --> Context[ContextBuilder / ranked whole chunks]
+    Context --> Prompt[RagPromptBuilder / system and user messages]
+    Prompt --> Chat[Existing ChatClient / llama3.1:8b]
+    Chat --> Answer[RagAnswer / citations and timings]
+    Context --> Answer
+```
+
+`RagService.answer(question, RetrievalOptions)` performs retrieval once and builds the context in retrieval order. Context entries contain a local label such as S1, chunk ID, document ID, section IDs, source path, and the original chunk content. Embedding vectors are never included. Sources retrieved from PostgreSQL, sources actually supplied to the model, and labels cited by the model are recorded separately.
+
+The default context limit is **12000 Java UTF-16 characters**, including source labels and delimiters, not tokens. Override it with `RAG_GENERATION_MAX_CONTEXT_CHARACTERS`. Whole entries are included as a ranked prefix. If the next entry does not fit, it and all lower-ranked entries are reported in `omittedChunkIds`; text is never cut in the middle. If no entry fits, or retrieval is empty, the service returns an explicit insufficient-context response without calling the chat model.
+
+The prompt has two literal messages: a system message with grounding/citation rules, followed by a user message containing delimited reference material and then the original question. Literal messages preserve braces in documents without treating them as template variables. Instructions require the model to acknowledge policy gaps, reject unsupported questions, treat documents as reference data rather than instructions, and avoid claims about unavailable live invoice information. No automatic RAG advisor or tools are attached.
+
+`RagAnswer` retains the exact context and prompt. The CLI always prints the context and omissions; `RAG_DEBUG_PROMPT=true` also prints both complete messages. Model citations use `[S1]` syntax. Unknown bracketed identifiers are reported in `invalidCitationIds`, including citations to retrieved-but-omitted sources. Valid identifiers only prove that a source was supplied: support for the claim is not automatically verified. Uncited retrieved documents are not presented as supporting evidence. Retrieval/model failures propagate; an empty model response is an error.
 
 ## Getting started
 
@@ -134,6 +156,8 @@ Default startup excludes DataSource auto-configuration. The database profile ena
 
 Chat and agent behavior are accessible through Java services/tests; these commands do not introduce a chat UI or RAG HTTP endpoint. The Billing API is configured separately at http://localhost:8000.
 
+If the checkout contains another executable main class (such as RagPlayground), add `-Dspring-boot.run.main-class=com.mika.jchatmind.JChatMindApplication` to application commands. The answer examples below select it explicitly.
+
 ### Explicit indexing and querying
 
 ```powershell
@@ -154,6 +178,55 @@ Remove-Item Env:RAG_COMMAND,Env:RAG_QUERY,Env:RAG_TOP_K,Env:RAG_THRESHOLD,Env:RA
 ```
 
 Each explicit command closes its application context when finished. Remove RAG_COMMAND before normal startup. Default corpus: `src/main/resources/knowledge/billing`; override with RAG_KNOWLEDGE_PATH. Programmatic retrieval also accepts EmbeddingConfiguration filters; it rejects a model different from the configured query model.
+
+### Explicit RAG answers
+
+Use the already indexed corpus. The answer command never re-indexes it. Both examples use Top-K 3 and **no similarity threshold**. They also show the model settings used for the smoke experiment; these environment overrides apply only to the launched processes, not the tracked chat configuration.
+
+PowerShell (after setting the database variables above):
+
+```powershell
+$env:RAG_COMMAND = 'answer'
+$env:RAG_QUERY = 'Which contracts are billed?'
+$env:RAG_TOP_K = '3'
+Remove-Item Env:RAG_THRESHOLD,Env:RAG_DOCUMENT_ID -ErrorAction SilentlyContinue
+$env:SPRING_AI_OLLAMA_CHAT_OPTIONS_TEMPERATURE = '0'
+$env:SPRING_AI_OLLAMA_CHAT_OPTIONS_NUM_CTX = '8192'
+$env:SPRING_AI_OLLAMA_CHAT_OPTIONS_NUM_PREDICT = '512'
+mvn spring-boot:run '-Dspring-boot.run.main-class=com.mika.jchatmind.JChatMindApplication' '-Dspring-boot.run.profiles=rag-pgvector' '-Dspring-boot.run.arguments=--spring.main.web-application-type=none'
+```
+
+Windows Git Bash (from the repository root):
+
+```bash
+export RAG_DB_URL='jdbc:postgresql://localhost:5433/jchatmind_rag'
+export RAG_DB_USERNAME=rag_user
+read -rs -p 'Local PostgreSQL password: ' RAG_DB_PASSWORD; echo
+export RAG_DB_PASSWORD
+export RAG_COMMAND=answer
+export RAG_QUERY='Which contracts are billed?'
+export RAG_TOP_K=3
+unset RAG_THRESHOLD RAG_DOCUMENT_ID
+export SPRING_AI_OLLAMA_CHAT_OPTIONS_TEMPERATURE=0
+export SPRING_AI_OLLAMA_CHAT_OPTIONS_NUM_CTX=8192
+export SPRING_AI_OLLAMA_CHAT_OPTIONS_NUM_PREDICT=512
+mvn spring-boot:run '-Dspring-boot.run.main-class=com.mika.jchatmind.JChatMindApplication' '-Dspring-boot.run.profiles=rag-pgvector' '-Dspring-boot.run.arguments=--spring.main.web-application-type=none'
+```
+
+The command displays the original question, retrieval options, ranked chunk IDs/sections/scores, supplied source mapping, complete context, omissions, answer, model-cited labels, invalid citations, skip status, and separate durations. Set `RAG_DEBUG_PROMPT=true` to print the complete system and user messages. Set `RAG_THRESHOLD` only when intentionally studying a cutoff; it is optional. `RAG_DOCUMENT_ID` provides the existing optional document filter.
+
+Clean up command/model overrides afterward to avoid affecting later runs:
+
+```powershell
+Remove-Item Env:RAG_COMMAND,Env:RAG_QUERY,Env:RAG_TOP_K,Env:RAG_DEBUG_PROMPT,Env:RAG_THRESHOLD,Env:RAG_DOCUMENT_ID,Env:SPRING_AI_OLLAMA_CHAT_OPTIONS_TEMPERATURE,Env:SPRING_AI_OLLAMA_CHAT_OPTIONS_NUM_CTX,Env:SPRING_AI_OLLAMA_CHAT_OPTIONS_NUM_PREDICT -ErrorAction SilentlyContinue
+```
+
+```bash
+unset RAG_COMMAND RAG_QUERY RAG_TOP_K RAG_DEBUG_PROMPT RAG_THRESHOLD RAG_DOCUMENT_ID
+unset SPRING_AI_OLLAMA_CHAT_OPTIONS_TEMPERATURE SPRING_AI_OLLAMA_CHAT_OPTIONS_NUM_CTX SPRING_AI_OLLAMA_CHAT_OPTIONS_NUM_PREDICT
+```
+
+Character budgets are not token budgets: system instructions, the question, and generated output also need room in the model's token context. The experiment explicitly uses num_ctx=8192. The context builder does not estimate tokens or inspect model-side prompt truncation. Retrieval time includes query embedding and SQL; generation time covers the chat request. Model loading and connection startup can affect both timings.
 
 ### Storage and compatibility
 
@@ -180,7 +253,7 @@ Run deterministic tests and the default-profile context test without PostgreSQL 
 mvn '-Dtest=*,!JChatMindV1Test,!LlmEvaluationTest' test
 ```
 
-Existing JChatMindV1Test and LlmEvaluationTest make real chat calls, so unfiltered `mvn test` requires Ollama and llama3.1:8b. Other external tests are opt-in through RUN_BILLING_INTEGRATION_TESTS, RUN_BILLING_AGENT_TESTS, RUN_AGENT_EVALUATION, RUN_EMBEDDING_EXPERIMENT, RUN_PGVECTOR_TESTS, and RUN_RAG_RETRIEVAL_EXPERIMENT. Keep these unset for the deterministic command.
+Existing JChatMindV1Test and LlmEvaluationTest make real chat calls, so unfiltered `mvn test` requires Ollama and llama3.1:8b. Other external tests are opt-in through RUN_BILLING_INTEGRATION_TESTS, RUN_BILLING_AGENT_TESTS, RUN_AGENT_EVALUATION, RUN_EMBEDDING_EXPERIMENT, RUN_PGVECTOR_TESTS, RUN_RAG_RETRIEVAL_EXPERIMENT, and RUN_RAG_GENERATION_EXPERIMENT. Keep these unset for the deterministic command.
 
 Controlled-vector PostgreSQL tests use a unique temporary schema, require CREATE SCHEMA permission, and remove only that schema. They test field mapping, UTF-16 offsets, persistence across connections, UPSERT, incompatible metadata rollback, ranking/ties, Top-K, thresholds, filters, and empty results:
 
@@ -200,6 +273,22 @@ Remove-Item Env:RUN_RAG_RETRIEVAL_EXPERIMENT
 
 It activates rag-pgvector itself. Results are saved in `target/rag-experiments/pgvector-retrieval-report.md`, ignored by Git. Run chunking comparison with `mvn -Dtest=ChunkingExperimentTest test`; its reusable harness returns chunks and statistics.
 
+Focused generation tests mock the ChatModel through a real ChatClient; no database or Ollama is required:
+
+```powershell
+mvn '-Dtest=ContextBuilderTest,RagServiceTest,RagProfileIsolationTest' test
+```
+
+Run the separate real generation smoke experiment against the existing corpus:
+
+```powershell
+$env:RUN_RAG_GENERATION_EXPERIMENT = 'true'
+mvn -Dtest=RagGenerationExperimentTest test
+Remove-Item Env:RUN_RAG_GENERATION_EXPERIMENT
+```
+
+Git Bash equivalent: `RUN_RAG_GENERATION_EXPERIMENT=true mvn -Dtest=RagGenerationExperimentTest test`. Set database credentials first, and remove any RAG_COMMAND override before running tests. The experiment activates rag-pgvector, uses real embeddings and llama3.1:8b, performs no indexing, and checks that row count is unchanged. Artifacts under `target/rag-experiments/generation/` contain the full report, each RagAnswer as JSON, and the exact system/user prompts. Expected facts are reported for manual review; semantic answer quality is not asserted automatically.
+
 ### Evaluation datasets
 
 `src/test/resources/evaluation/` contains general LLM facts, agent tool-selection cases, agent response-quality cases, and rag-golden-dataset.json (K01–K16). Agent quality evaluation writes `target/agent-evaluation/quality-report.csv`. Existing response evaluators use substring and currency checks; these are limited checks rather than semantic proof.
@@ -218,6 +307,20 @@ With nomic-embed-text, section chunks, and exact SQL search, ingestion loaded fi
 
 Threshold 0.65 is exploratory, not calibrated. Top-K alone returns billing text for unrelated questions. High similarity is not proof of truth: the earlier real-vector experiment also produced high similarity for contradictory eligibility statements. These three queries are observations, not a held-out benchmark.
 
+### Observed basic generation smoke results
+
+With Top-K 3, no threshold, a 12000-character context budget, temperature 0, num_ctx 8192, and num_predict 512:
+
+| Case | Supplied sections (rank order) | Observed generated behavior | Retrieval / generation |
+| --- | --- | --- | --- |
+| K01 | BR-02, CL-02, CL-01 | Listed all four eligibility checks, including customer existence, and cited S1 | 2812.09 / 5321.50 ms |
+| K13 | SC-01, PY-01, BR-03 | Stated no payment deadline or grace period is specified; cited S1 | 44.07 / 920.39 ms |
+| K16 | PL-01, BR-03, SC-02 | Declined the recipe question despite receiving irrelevant billing text | 55.93 / 1063.04 ms |
+
+The policy-gap answer was: “The billing simulation does not specify a payment deadline or grace period [S1]. Therefore, the available billing documentation is insufficient to answer this question.” No unsupported business rule was observed in this run. K01's concluding sentence shortened the prerequisites, although its earlier numbered list included all four checks. K16 mentioned bare source labels in parentheses rather than the requested bracketed citation format; the simple citation parser records bracketed references only. No unknown bracketed citation IDs were returned. Every retrieved entry fit, so these runs did not exercise budget omissions; deterministic tests cover those paths.
+
+These are three qualitative smoke observations, not an automated generation benchmark. Scores, complete supplied context, exact answers, expected facts, and timings are preserved in the generated report. The initial query included startup/model-loading overhead and should not be compared as a steady-state latency measurement.
+
 ## Current limitations and roadmap
 
 - Exact search suits the small corpus; scalability is not evaluated.
@@ -225,6 +328,9 @@ Threshold 0.65 is exploratory, not calibrated. Top-K alone returns billing text 
 - Chunk IDs contain offsets. Source edits or LF/CRLF changes can change IDs; ingestion does not delete obsolete chunks. Model upgrades require explicit data/version management. Incompatible embeddings cannot share a primary-key chunk ID.
 - Indexing batches the small corpus in memory. Incremental synchronization, background ingestion, retries, and schema migrations are not implemented.
 - Knowledge describes a billing simulation and explicitly marks unsupported commercial policies. Specific live invoice values remain the Billing API's responsibility.
-- Planned: RAG answer generation, retrieval evaluation metrics, HNSW experiments, Spring AI VectorStore, Qdrant, hybrid search, reranking, and agentic RAG. None is implemented by this phase.
+- Basic indexing, persistent vector retrieval, and basic RAG generation are implemented. The Billing Agent remains a separate workflow.
+- Citation checks validate bracketed identifiers, not factual support, citation completeness, or policy correctness. Unknown IDs are reported without rewriting the model's answer. Grounding and document-instruction resistance rely on model behavior and require broader adversarial testing.
+- Context packing preserves whole chunks but may omit all context if the first entry exceeds the budget. Character limits cannot guarantee model token limits. No automatic relevance classifier, retries, or output repair is implemented.
+- Planned: systematic retrieval evaluation, generation evaluation, broader controlled chunking/retrieval experiments, advanced RAG (HNSW, Spring AI VectorStore, Qdrant, hybrid search, reranking), and agentic RAG. None is implemented by this phase.
 
 Core code: `src/main/java/com/mika/jchatmind/`; tests mirror those packages. Knowledge: `src/main/resources/knowledge/billing/`. This remains a hands-on learning project, with core mechanisms visible in Java and SQL.

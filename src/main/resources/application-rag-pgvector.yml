@@ -10,6 +10,9 @@ spring:
       mode: never
 
 rag:
+  generation:
+    # UTF-16 characters in serialized context entries, including labels and delimiters; not tokens.
+    max-context-characters: 12000
   pgvector:
     chunking-configuration: section
     document-prefix: "search_document: "
