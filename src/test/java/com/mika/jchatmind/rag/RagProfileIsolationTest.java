@@ -16,6 +16,7 @@ class RagProfileIsolationTest {
     void defaultChatContextDoesNotRequirePostgres() {
         assertTrue(context.getBeansOfType(DataSource.class).isEmpty());
         assertTrue(context.getBeansOfType(PgVectorRepository.class).isEmpty());
+        assertTrue(context.getBeansOfType(RagService.class).isEmpty());
         assertNotNull(context.getBean(EmbeddingService.class));
         assertNotNull(context.getBean(com.mika.jchatmind.billing.BillingAgent.class));
     }

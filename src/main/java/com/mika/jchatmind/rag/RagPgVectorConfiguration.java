@@ -38,7 +38,7 @@ public class RagPgVectorConfiguration {
     /** Explicit CLI only. Ordinary application startup never ingests documents. */
     @Bean
     @ConditionalOnProperty(name = "rag.command")
-    ApplicationRunner ragCommand(IndexingService indexing, RetrievalService retrieval,
+    ApplicationRunner ragCommand(IndexingService indexing, RetrievalService retrieval, RagService rag,
                                  Environment environment, ConfigurableApplicationContext context) {
         return args -> {
             try {
@@ -59,7 +59,34 @@ public class RagPgVectorConfiguration {
                         }
                         System.out.println("Retrieved: " + results.size());
                     }
-                    default -> throw new IllegalArgumentException("rag.command must be index or query");
+                    case "answer" -> {
+                        var options = new RetrievalOptions(environment.getProperty("rag.top-k", Integer.class, 3),
+                                environment.getProperty("rag.threshold", Double.class),
+                                environment.getProperty("rag.document-id"));
+                        var answer = rag.answer(environment.getRequiredProperty("rag.query"), options);
+                        System.out.println("Question: " + answer.question());
+                        System.out.println("Retrieval options: " + options);
+                        for (var result : answer.retrievalResults()) {
+                            System.out.printf(java.util.Locale.ROOT, "Retrieved: %s | %s | %.6f%n",
+                                    result.chunk().id(), result.chunk().sectionIds(), result.similarity());
+                        }
+                        System.out.println("Supplied sources: " + answer.context().sources());
+                        System.out.println("Context characters: " + answer.context().text().length()
+                                + "/" + answer.context().characterLimit());
+                        System.out.println("Omitted chunks: " + answer.context().omittedChunkIds());
+                        System.out.println("Context:\n" + answer.context().text());
+                        System.out.println("Answer:\n" + answer.answer());
+                        System.out.println("Model-cited sources: " + answer.citedSourceIds());
+                        System.out.println("Invalid citation IDs: " + answer.invalidCitationIds());
+                        System.out.println("Generation skipped: " + answer.generationSkipped());
+                        System.out.printf(java.util.Locale.ROOT, "Retrieval: %.2f ms; generation: %.2f ms%n",
+                                answer.retrievalMillis(), answer.generationMillis());
+                        if (environment.getProperty("rag.debug-prompt", Boolean.class, false)) {
+                            System.out.println("SYSTEM PROMPT:\n" + answer.prompt().system());
+                            System.out.println("USER PROMPT:\n" + answer.prompt().user());
+                        }
+                    }
+                    default -> throw new IllegalArgumentException("rag.command must be index, query or answer");
                 }
             } finally {
                 context.close();
