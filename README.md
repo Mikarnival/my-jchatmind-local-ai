@@ -253,7 +253,7 @@ Run deterministic tests and the default-profile context test without PostgreSQL 
 mvn '-Dtest=*,!JChatMindV1Test,!LlmEvaluationTest' test
 ```
 
-Existing JChatMindV1Test and LlmEvaluationTest make real chat calls, so unfiltered `mvn test` requires Ollama and llama3.1:8b. Other external tests are opt-in through RUN_BILLING_INTEGRATION_TESTS, RUN_BILLING_AGENT_TESTS, RUN_AGENT_EVALUATION, RUN_EMBEDDING_EXPERIMENT, RUN_PGVECTOR_TESTS, RUN_RAG_RETRIEVAL_EXPERIMENT, RUN_RAG_GENERATION_EXPERIMENT, and RUN_RETRIEVAL_EVALUATION. Keep these unset for the deterministic command.
+Existing JChatMindV1Test and LlmEvaluationTest make real chat calls, so unfiltered `mvn test` requires Ollama and llama3.1:8b. Other external tests are opt-in through RUN_BILLING_INTEGRATION_TESTS, RUN_BILLING_AGENT_TESTS, RUN_AGENT_EVALUATION, RUN_EMBEDDING_EXPERIMENT, RUN_PGVECTOR_TESTS, RUN_RAG_RETRIEVAL_EXPERIMENT, RUN_RAG_GENERATION_EXPERIMENT, RUN_RETRIEVAL_EVALUATION, and RUN_GENERATION_EVALUATION. Keep these unset for the deterministic command.
 
 Controlled-vector PostgreSQL tests use a unique temporary schema, require CREATE SCHEMA permission, and remove only that schema. They test field mapping, UTF-16 offsets, persistence across connections, UPSERT, incompatible metadata rollback, ranking/ties, Top-K, thresholds, filters, and empty results:
 
@@ -293,7 +293,7 @@ Git Bash equivalent: `RUN_RAG_GENERATION_EXPERIMENT=true mvn -Dtest=RagGeneratio
 
 `src/test/resources/evaluation/` contains general LLM facts, agent tool-selection cases, agent response-quality cases, and rag-golden-dataset.json (K01–K16). Agent quality evaluation writes `target/agent-evaluation/quality-report.csv`. Existing response evaluators use substring and currency checks; these are limited checks rather than semantic proof.
 
-The RAG dataset contains 12 answerable cases, three documented policy gaps, and one out-of-scope question. Stable section IDs provide relevance labels independent of chunk boundaries. Golden answers are outside the indexed corpus. Comparing chunk sizes/overlap/section boundaries studies evidence retrieval; chunking statistics alone do not measure retrieval quality. Systematic label-based retrieval evaluation is implemented below. Automated generation evaluation remains future work.
+The RAG dataset contains 12 answerable cases, three documented policy gaps, and one out-of-scope question. Stable section IDs provide relevance labels independent of chunk boundaries. Golden answers are outside the indexed corpus. Comparing chunk sizes/overlap/section boundaries studies evidence retrieval; chunking statistics alone do not measure retrieval quality. Label-based retrieval evaluation and an initial structured LLM-as-a-Judge generation experiment are implemented below. These provide development feedback, not validated production quality guarantees.
 
 ### Retrieval evaluation (Phase 06.1)
 
@@ -416,6 +416,111 @@ The policy-gap answer was: “The billing simulation does not specify a payment 
 
 These are three qualitative smoke observations, not an automated generation benchmark. Scores, complete supplied context, exact answers, expected facts, and timings are preserved in the generated report. The initial query included startup/model-loading overhead and should not be compared as a steady-state latency measurement.
 
+### Generation evaluation (Phase 06.2)
+
+Each answer is generated once with `RagService`, saved, and evaluated with a separate judge prompt. The judge receives the original question, captured answer, **actual supplied context**, source mapping, required facts, forbidden claims, and expected answerability. It does not retrieve its own evidence or regenerate the answer. The golden annotations are unchanged.
+
+```mermaid
+flowchart LR
+    Golden[Golden case] --> Rag[Existing RagService]
+    Rag --> Capture[Save RagAnswer once]
+    Golden --> Input[Structured judge input]
+    Capture --> Input
+    Input --> Judge[Separate prompt / existing local ChatClient / JSON schema]
+    Judge --> Validate[Validate fields / indices / labels / score consistency]
+    Validate --> Arithmetic[Java ratios / undefined handling]
+    Arithmetic --> Report[Per-case results / category averages / errors]
+    Capture --> Manual[Manual review of K01 K13 K15 K16]
+```
+
+The implementation stays in the test-side evaluation package:
+
+| Class / method | Responsibility |
+| --- | --- |
+| GenerationEvaluation | Golden/judge/result records, deterministic citation validity, ratio calculation, metric-specific macro averages |
+| GenerationJudge.judge | Build separate instructions, request native Ollama JSON-schema output, parse and validate one judge response |
+| GenerationEvaluationReport.write | JSON/Markdown with exact captured input, output, decisions, explanations, missing facts, errors, and timings |
+| GenerationEvaluationTest | Mocked judge protocol, arithmetic, undefined scores, citation checks, and failure handling |
+| GenerationEvaluationExperimentTest | Opt-in all-16 baseline, read-only database transaction, incremental report capture, no indexing |
+
+Recommended reading order: GenerationEvaluation → GenerationJudge → GenerationEvaluationTest → GenerationEvaluationExperimentTest → GenerationEvaluationReport. Compare the Python companion for the arithmetic before inspecting the Java orchestration.
+
+#### Metrics and undefined values
+
+| Metric | Meaning / calculation | Decision source |
+| --- | --- | --- |
+| Answer Correctness | Score in [0,1] for agreement with required facts, forbidden claims, question, and expected answerability | Subjective LLM judgment |
+| Faithfulness / Groundedness | Supported atomic factual claims / all extracted factual claims; unsupported and contradicted claims count in denominator | LLM claim extraction/classification; Java division |
+| Answer Completeness | Semantically covered required-fact annotations / all required-fact annotations | LLM matching; Java division |
+| Answer Relevance | Score in [0,1] for responsiveness; an appropriate refusal can be relevant | Subjective LLM judgment |
+| Abstention Accuracy | Whether judged abstention matches the annotation: answerable expects an answer, documented_gap/out_of_scope expect withholding unavailable information | LLM abstention detection; Java comparison |
+| Citation Validity | Valid distinct bracketed source labels / all distinct bracketed labels in the answer | Deterministic, reuses RagAnswer's existing ID checks |
+| Citation Support | Supported citation/claim links / evaluated links, using the source actually cited | LLM semantic decisions; Java division |
+
+Required facts are **annotation entries**, not uniformly sized atomic facts. For example, K01's “The plan must be configured and the customer must exist” is one entry requiring both conjuncts. Partial expression of that entry is missing, not half-covered. Faithfulness uses atomic assertions extracted from the answer instead: a fact can match the golden answer but still be unsupported by this particular supplied context.
+
+The judge returns per-fact covered/missing decisions, supported/unsupported/contradicted claims with exact answer fragments and source IDs, per-forbidden-claim decisions, abstention status, citation/claim checks, scores, and short explanations. Java checks indices cover every annotation once, claim fragments occur in the captured answer, evidence IDs exist in the supplied context, every bracketed citation receives a support decision, and ratio scores agree with decisions (0.011 tolerance for rounded judge scores). Java computes the final fractions exactly from the validated decisions.
+
+No factual claims means undefined faithfulness; no required facts means undefined completeness; no bracketed citations means undefined citation validity/support. These become JSON null / n/a, not perfect scores. Missing citations are not measured as a separate citation-completeness metric. Errors and undefined metrics are excluded from each metric's mean with explicit defined/undefined denominators. Each defined case has equal weight; this is a macro mean, not a pooled claim-level average. Expected answerability describes the annotated question: a prudent refusal caused by missing retrieved context can fail abstention accuracy without being a hallucination.
+
+Unknown citations can have zero validity and unsupported links in a valid evaluation. Invalid JSON, absent fields, inconsistent scores, missing decisions, fabricated claim fragments, and model failures are **evaluation errors**, not low semantic scores. Raw responses and exact prompts are retained. The judge makes no repair call. A judge failure does not invalidate a deterministic citation-validity calculation. Generation failures are recorded separately and have no semantic scores.
+
+#### Running and inspecting the experiment
+
+Use the existing database credentials from Getting Started and the already indexed corpus. Baseline: section chunks, nomic-embed-text, llama3.1:8b, Top-K 3, no similarity threshold, temperature 0. Generation uses num_ctx 8192 / num_predict 512; judging uses the same model with a separate prompt and native JSON schema, num_ctx 8192 / num_predict 3072. No dependencies or evaluation frameworks are added.
+
+```powershell
+mvn -Dtest=GenerationEvaluationTest test
+$env:RUN_GENERATION_EVALUATION = 'true'
+mvn -Dtest=GenerationEvaluationExperimentTest test
+Remove-Item Env:RUN_GENERATION_EVALUATION
+```
+
+Windows Git Bash: `RUN_GENERATION_EVALUATION=true mvn -Dtest=GenerationEvaluationExperimentTest test`.
+
+Reports are under `target/rag-experiments/generation-evaluation/`: generation-evaluation.json / .md, per-case captured answers, judge-input JSON, and the output schema. The result retains the raw judge output and complete system/user prompts. The live test verifies unchanged corpus hash and row count. The test completing successfully means the experiment executed and recorded outcomes, not that every answer or judgment was correct; inspect error counts and denominators.
+
+Static Python learning aid:
+
+```powershell
+python experiments/06-generation-evaluation/learning_example.py
+```
+
+It demonstrates completeness 1/2, faithfulness 1/2, a simple substring forbidden-claim rule, structured judge input/output, and aggregation excluding None. The semantic labels are explicitly hand-written examples, not model results. The substring rule is deliberately naive: it misses paraphrases and mishandles negation/quotations. Java uses judge semantics for forbidden-claim detection. Python remains outside Maven and the production runtime.
+
+#### Known judge limitations
+
+Using the same model for generation and evaluation is inexpensive locally but can share factual blind spots, show self-preference, overestimate correctness, or misread negation. A separate prompt does not make the models independent. JSON validation verifies protocol consistency, not truth; claim extraction can omit assertions or fail to split compound claims, and citation-link extraction can miss associations. Exact-fragment checks establish traceability only. Correctness/relevance scores are uncalibrated subjective values. Temperature zero does not guarantee reproducible scores across model/runtime versions. The small development dataset and coarse annotations limit any conclusion. Manual review remains necessary and is kept separate from judge scores.
+
+#### Actual generation-evaluation run
+
+All 16 answers were captured once, then judged once. There were **zero generation failures, two accepted judgments (K12 and K16), and 14 judge-validation errors**. The indexed corpus remained at 13 rows with an unchanged fingerprint. These results diagnose judge reliability; they do not imply that 14 generated answers were wrong.
+
+| Metric | Mean over defined cases | Defined / total |
+| --- | ---: | ---: |
+| Answer Correctness | 0.7500 | 2 / 16 |
+| Faithfulness | 1.0000 | 1 / 16 |
+| Answer Completeness | 1.0000 | 2 / 16 |
+| Answer Relevance | 1.0000 | 2 / 16 |
+| Abstention Accuracy | 1.0000 | 2 / 16 |
+| Citation Validity (deterministic) | 1.0000 | 14 / 16 |
+| Citation Support | 1.0000 | 1 / 16 |
+
+These are **not reliable full-dataset semantic quality estimates**: the eligible semantic subset is tiny and nonrandom. The answerable group had one accepted judgment out of 12 (K12, correctness 0.5); the documented-gap group had zero out of three; the out-of-scope group had one out of one (K16, correctness 1.0). Category tables in the reports retain each metric's denominator. The two answers without bracketed citations have undefined citation validity, not zero or perfect validity.
+
+The 14 failures comprised six invalid/non-verbatim or duplicate claim fragments, three missing forbidden-claim decision lists, one invalid fact index, one invalid metric value, one inconsistent ratio/undefined score, one missing citation-support decision list, and one non-verbatim citation fragment. Positive raw scores from these rejected responses are retained for diagnosis but excluded from semantic averages.
+
+Across all 16 cases, mean measured retrieval was 168.61 ms, generation 1891.64 ms, and judging 10183.99 ms. Timings include startup/HTTP overhead; judge time includes output validation. The live Maven test passed because it executed and recorded all outcomes and verified database preservation—not because every judge response was accepted. Deterministic regression results: 130 reported, 113 passed, 17 external-service tests skipped, zero failures/errors.
+
+Manual inspection of saved K01/K13/K15/K16 is in `target/rag-experiments/generation-evaluation/manual-review.md`. This is assistant-performed inspection, not an independent human-rater study, and does not alter automatic scores:
+
+- K01 lists the required eligibility checks and cites their source; the judge invents an extra fact index and misattributes a customer-status rule to the answer.
+- K13 correctly withholds a payment deadline; the judge omits forbidden-claim decisions, invents a claim about real providers, and overlooks [S1].
+- K15 withholds proration policy using CL-02's explicit warning, despite missing SC-01 in retrieval. The judge confuses annotation count and changes claim text; the response is rejected.
+- K16 declines the recipe question appropriately. Its judgment is accepted, with undefined grounding/citation metrics under the returned no-claims/no-citations decisions.
+
+No prompt, annotations, or validation rules were retuned to turn these rejected responses into accepted scores. Structured output guarantees JSON shape more effectively than reliable semantic judgment. A simpler calibrated judge task, better annotation/claim-boundary review, or an independently assessed judge would be future work; none is silently substituted into this run.
+
 ## Current limitations and roadmap
 
 - Exact search suits the small corpus; scalability is not evaluated.
@@ -427,6 +532,7 @@ These are three qualitative smoke observations, not an automated generation benc
 - Citation checks validate bracketed identifiers, not factual support, citation completeness, or policy correctness. Unknown IDs are reported without rewriting the model's answer. Grounding and document-instruction resistance rely on model behavior and require broader adversarial testing.
 - Context packing preserves whole chunks but may omit all context if the first entry exceeds the budget. Character limits cannot guarantee model token limits. No automatic relevance classifier, retries, or output repair is implemented.
 - Systematic label-based retrieval evaluation is implemented independently of generation, with category-specific reports and a small Top-K comparison.
-- Planned: generation evaluation, broader controlled chunking/retrieval experiments, advanced RAG (HNSW, Spring AI VectorStore, Qdrant, hybrid search, reranking), and agentic RAG. None is implemented by this phase.
+- Initial generation evaluation with a structured local judge is implemented, including protocol/error validation and deterministic metric arithmetic. It is not a calibrated or independently validated quality benchmark.
+- Planned: broader generation/claim/citation evaluation and human calibration, controlled chunking/retrieval experiments, advanced RAG (HNSW, Spring AI VectorStore, Qdrant, hybrid search, reranking), and agentic RAG. None is implemented by this phase.
 
 Core code: `src/main/java/com/mika/jchatmind/`; tests mirror those packages. Knowledge: `src/main/resources/knowledge/billing/`. This remains a hands-on learning project, with core mechanisms visible in Java and SQL.
