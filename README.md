@@ -253,7 +253,7 @@ Run deterministic tests and the default-profile context test without PostgreSQL 
 mvn '-Dtest=*,!JChatMindV1Test,!LlmEvaluationTest' test
 ```
 
-Existing JChatMindV1Test and LlmEvaluationTest make real chat calls, so unfiltered `mvn test` requires Ollama and llama3.1:8b. Other external tests are opt-in through RUN_BILLING_INTEGRATION_TESTS, RUN_BILLING_AGENT_TESTS, RUN_AGENT_EVALUATION, RUN_EMBEDDING_EXPERIMENT, RUN_PGVECTOR_TESTS, RUN_RAG_RETRIEVAL_EXPERIMENT, RUN_RAG_GENERATION_EXPERIMENT, RUN_RETRIEVAL_EVALUATION, and RUN_GENERATION_EVALUATION. Keep these unset for the deterministic command.
+Existing JChatMindV1Test and LlmEvaluationTest make real chat calls, so unfiltered `mvn test` requires Ollama and llama3.1:8b. Other external tests are opt-in through RUN_BILLING_INTEGRATION_TESTS, RUN_BILLING_AGENT_TESTS, RUN_AGENT_EVALUATION, RUN_EMBEDDING_EXPERIMENT, RUN_PGVECTOR_TESTS, RUN_RAG_RETRIEVAL_EXPERIMENT, RUN_RAG_GENERATION_EXPERIMENT, RUN_RETRIEVAL_EVALUATION, RUN_GENERATION_EVALUATION, and RUN_END_TO_END_LIVE. The local-capture experiment separately uses RUN_END_TO_END_OFFLINE. Keep these unset for the deterministic command.
 
 Controlled-vector PostgreSQL tests use a unique temporary schema, require CREATE SCHEMA permission, and remove only that schema. They test field mapping, UTF-16 offsets, persistence across connections, UPSERT, incompatible metadata rollback, ranking/ties, Top-K, thresholds, filters, and empty results:
 
@@ -520,6 +520,110 @@ Manual inspection of saved K01/K13/K15/K16 is in `target/rag-experiments/generat
 - K16 declines the recipe question appropriately. Its judgment is accepted, with undefined grounding/citation metrics under the returned no-claims/no-citations decisions.
 
 No prompt, annotations, or validation rules were retuned to turn these rejected responses into accepted scores. Structured output guarantees JSON shape more effectively than reliable semantic judgment. A simpler calibrated judge task, better annotation/claim-boundary review, or an independently assessed judge would be future work; none is silently substituted into this run.
+
+### Phase 06.3 — End-to-end evaluation
+
+Component evaluation isolates questions such as "Did retrieval return annotated sections?" or "Is this answer grounded in its supplied context?" End-to-end analysis connects those observations for the **same pipeline execution**. It helps locate possible causes without treating correlation or a section label as causal proof.
+
+```mermaid
+flowchart LR
+    Q[Golden question] --> R[RetrievalService: ranked chunks]
+    R --> C[ContextBuilder: supplied and omitted chunks]
+    C --> G[RagService: generated answer]
+    G --> A[RagAnswer: one captured trace]
+    A --> RM[RetrievalEvaluation / RetrievalMetrics]
+    A --> CM[ContextEvaluation: label accounting]
+    A --> J[Existing GenerationJudge: semantic decisions]
+    RM --> F[FailureAnalyzer]
+    CM --> F
+    J --> GM[GenerationEvaluation: scores]
+    GM --> F
+    F --> Report[EndToEndEvaluationReport: JSON / Markdown]
+```
+
+In offline mode, R/C/G/J already happened in Phase 06.2: only the saved observations are read. The original v1 judge outcomes stay paired with their answers. Later v2/v3 judge-reliability reports are preserved separately and are **not substituted** in this baseline. No retrieval results from Phase 06.1 are joined to unrelated Phase 06.2 generation calls. Live mode passes the same newly captured RagAnswer to the existing judge and deterministic evaluators, once per question; it never re-retrieves for scoring.
+
+Definitions use distinct section-ID sets E (expected), R (retrieved), and C (supplied):
+
+| Observation | Definition |
+| --- | --- |
+| Retrieval section recall | size(E ∩ R) / size(E), reusing RetrievalMetrics |
+| Context section coverage | size(E ∩ C) / size(E) |
+| Missing at retrieval | E minus R |
+| Retrieved but omitted | (E ∩ R) minus C |
+| Missing from context | E minus C |
+| Omitted chunk IDs | Actual ContextBuilder output; omitting a duplicate-section chunk need not lose a section |
+
+Empty E makes section scores undefined (`null`), including K16. Missing partial traces also make unavailable metrics undefined, rather than fabricating a retrieval miss. Other retrieval and generation metrics retain Phase 06.1/06.2 definitions and per-metric denominators. Averages are macro averages over defined cases. **Section-label coverage does not guarantee complete semantic evidence**, and missing annotations can coexist with sufficient alternative evidence.
+
+The small evaluation modules remain under `src/test/java/com/mika/jchatmind/rag/evaluation/`, following existing experiment conventions; no runtime service or dependency was added:
+
+| Class / entry point | Responsibility |
+| --- | --- |
+| ContextEvaluation.evaluate | Account for expected, retrieved, supplied, and omitted labels; verify captured source/chunk provenance, partition, and prompt/context consistency |
+| EndToEndEvaluation.evaluate | Reuse RetrievalEvaluation and GenerationEvaluation on one CaseResult; suppress semantic scores for invalid judges/traces |
+| FailureAnalyzer.analyze | Produce multiple evidence-backed diagnostic labels with confidence and explanations |
+| EndToEndEvaluationReport.build / write | Reuse component aggregates; add coverage denominators, diagnostic counts, and per-case JSON/Markdown |
+| EndToEndEvaluation.capture | One generation attempt, then judge the exact same answer instance; keep model/validation errors separate |
+| EndToEndEvaluationExperimentTest | Offline analysis using SavedGenerationAnswers; verify all 16 unchanged annotations and original file hashes |
+| EndToEndLiveEvaluationTest | Explicit opt-in execution using the existing corpus and frozen GenerationJudge; verify corpus count/fingerprint without indexing |
+
+Diagnostic labels include RETRIEVAL_LABEL_MISS, CONTEXT_EVIDENCE_LOSS, GENERATION_FAILURE, UNSUPPORTED_GENERATION, GENERATION_QUALITY_CONCERN, INCORRECT_ABSTENTION, SUCCESSFUL_ABSTENTION, EVALUATION_FAILURE, UNKNOWN, and NO_ISSUE_DETECTED. They are **not disjoint answer-failure counts**. Mechanical pipeline/schema failures are confirmed observations. Missing-label causal attribution and all judge-dependent conclusions are suspected and require inspection. A correctness score below 1 is only a review signal, not a calibrated binary-failure threshold. Invalid judge output produces EVALUATION_FAILURE plus UNKNOWN answer quality, while independent label observations remain available. No issue detected does not prove correctness. A failed RagService call exposes no partial trace, so its internal failing stage remains unknown.
+
+#### Manual commands
+
+```powershell
+# Pure static scenarios A-G, error handling, provenance, aggregation and report checks.
+mvn -Dtest=EndToEndEvaluationTest test
+
+# Offline: requires existing local captures; no Spring context, models or database.
+$env:RUN_END_TO_END_OFFLINE = 'true'
+mvn -Dtest=EndToEndEvaluationExperimentTest test
+Remove-Item Env:RUN_END_TO_END_OFFLINE
+
+python experiments/06-end-to-end-evaluation/learning_example.py
+```
+
+Git Bash: `RUN_END_TO_END_OFFLINE=true mvn -Dtest=EndToEndEvaluationExperimentTest test`.
+
+The default input is `target/rag-experiments/generation-evaluation/generation-evaluation.json`, with matching K01–K16 answer files alongside it. `RAG_END_TO_END_INPUT` can select an equivalent original baseline capture with the same annotations and documented Top-K=3. Missing/mismatched captures fail explicitly with **no live fallback**. Output is `target/rag-experiments/end-to-end-evaluation/offline/end-to-end-evaluation.json` / `.md`. Input hashes are retained in JSON and checked before/after; original Phase 06.2 files remain untouched. Back up these ignored target captures/reports before `mvn clean`.
+
+Optional live mode makes new embedding, retrieval, generation and judge calls. It requires the already indexed PostgreSQL corpus, the existing `rag-pgvector` connection environment (including DB credentials), and both Ollama models. It was **not run for this phase** because all saved traces were sufficient:
+
+```powershell
+$env:RUN_END_TO_END_LIVE = 'true'
+mvn -Dtest=EndToEndLiveEvaluationTest test
+Remove-Item Env:RUN_END_TO_END_LIVE
+```
+
+Live output goes into a separate `target/rag-experiments/end-to-end-evaluation/live-<timestamp>/`, including newly captured answers and reusable GenerationEvaluationReport output. Read-only transaction plus before/after corpus count/fingerprint checks protect the existing corpus. This mode reuses original GenerationJudge v1 without changing its prompt or validation. Unit fixtures verify single-call/same-answer behavior; real live orchestration has not been exercised here.
+
+#### Actual offline results
+
+All 16 original traces passed consistency checks. New generation/judge/retrieval calls: **0**; database access: **none**. SHA-256 verification preserved all original capture files.
+
+| Group | Cases | Retrieval recall | Context coverage | Defined / undefined | Valid original judges |
+| --- | ---: | ---: | ---: | --- | ---: |
+| All | 16 | 0.7667 | 0.7667 | 15 / 1 | 2 |
+| Answerable | 12 | 0.7917 | 0.7917 | 12 / 0 | 1 |
+| Documented gap | 3 | 0.6667 | 0.6667 | 3 / 0 | 0 |
+| Out of scope | 1 | undefined | undefined | 0 / 1 | 1 |
+
+RETRIEVAL_LABEL_MISS occurs for K02, K05, K06, K12, K15 (five cases). No chunk omissions, CONTEXT_EVIDENCE_LOSS, or generation-call failures occurred. There are 14 EVALUATION_FAILURE/UNKNOWN cases, one GENERATION_QUALITY_CONCERN (K12), and one judge-reported SUCCESSFUL_ABSTENTION (K16). No supported automatic finding of unsupported generation or incorrect abstention was produced; only two cases have validated semantic judgments, so zero detected issues in those categories is not evidence that all 16 answers were good. Generation averages retain their original small denominators: correctness 0.75 (2), faithfulness 1.0 (1), completeness/relevance/abstention 1.0 (2 each), citation support 1.0 (1). Deterministic citation validity is 1.0 (14); two cases have no bracketed labels.
+
+Representative inspection is recorded separately in `target/rag-experiments/end-to-end-evaluation/offline/manual-review.md`. This is assistant-performed review, not independent human calibration, and does not alter automatic labels:
+
+- K01: BR-02 is supplied and the answer lists all eligibility checks; judge validation fails, so automatic semantic quality remains unknown.
+- K12: BR-02 is missing, but supplied SC-02 and BR-03 directly explain zero-invoice Completed runs. The answer gives that fact then unnecessarily claims insufficient documentation. The original validated judge assigns correctness 0.5 while declaring no abstention and full grounding. Label miss and generation concern coexist; no definitive retrieval cause follows.
+- K13: SC-01 supports withholding a payment deadline. The answer does so, but the original judge omits decisions; it remains an evaluation failure rather than an incorrect answer.
+- K15: SC-01 is absent; supplied CL-02 explicitly warns against inferring proration. The answer withholds the policy appropriately on manual inspection. Its invalid original judge prevents automatic semantic scoring.
+- K16: Expected labels are empty, hence section scores undefined. The answer declines the recipe question, agreeing with the accepted judge's abstention. Grounding/citation scores remain undefined under that original extraction.
+
+Tests demonstrate static scenarios A-G, alternative evidence, duplicate sections, inconsistent captures, null denominators, multiple labels, judge failures, and exact same-answer reuse. The Python companion prints the same concepts using hand-written labels, without external dependencies. Source reading order: ContextBuilder / RagAnswer → RetrievalMetrics → ContextEvaluation → existing GenerationEvaluation / GenerationJudge → FailureAnalyzer → EndToEndEvaluation → EndToEndEvaluationTest → offline runner and report → optional live runner.
+
+Verification: all 20 new deterministic tests passed; the opt-in offline experiment passed separately for 16 cases. The working-tree regression command (including the separately retained local judge-replay tests) `mvn '-Dtest=*,!JChatMindV1Test,!LlmEvaluationTest' test` passed with 167 reported, 147 passed, 20 skipped, zero failures/errors. The two existing real-chat classes were excluded and opt-in flags were unset. An initial sandbox run stalled at Mockito initialization and was stopped; the successful rerun used the existing Maven escalation permission. The Python example executed all seven static scenarios. Live end-to-end execution remains unverified against actual services.
+
+Limits: labels do not measure semantic evidence completeness; source-metadata/prompt consistency is trace validation rather than entailment. Same-model semantic judgments can be wrong even when structurally accepted. Original invalid judges limit automatic assessment to two cases; no overall RAG pass rate is claimed. Offline latency values are inherited, not newly measured. Judge improvements, dataset changes, and later RAG phases are outside Phase 06.3.
 
 ## Current limitations and roadmap
 
