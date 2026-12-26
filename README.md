@@ -253,7 +253,7 @@ Run deterministic tests and the default-profile context test without PostgreSQL 
 mvn '-Dtest=*,!JChatMindV1Test,!LlmEvaluationTest' test
 ```
 
-Existing JChatMindV1Test and LlmEvaluationTest make real chat calls, so unfiltered `mvn test` requires Ollama and llama3.1:8b. Other external tests are opt-in through RUN_BILLING_INTEGRATION_TESTS, RUN_BILLING_AGENT_TESTS, RUN_AGENT_EVALUATION, RUN_EMBEDDING_EXPERIMENT, RUN_PGVECTOR_TESTS, RUN_RAG_RETRIEVAL_EXPERIMENT, RUN_RAG_GENERATION_EXPERIMENT, RUN_RETRIEVAL_EVALUATION, RUN_GENERATION_EVALUATION, and RUN_END_TO_END_LIVE. The local-capture experiment separately uses RUN_END_TO_END_OFFLINE. Keep these unset for the deterministic command.
+Existing JChatMindV1Test and LlmEvaluationTest make real chat calls, so unfiltered `mvn test` requires Ollama and llama3.1:8b. Other external tests are opt-in through RUN_BILLING_INTEGRATION_TESTS, RUN_BILLING_AGENT_TESTS, RUN_AGENT_EVALUATION, RUN_EMBEDDING_EXPERIMENT, RUN_PGVECTOR_TESTS, RUN_RAG_RETRIEVAL_EXPERIMENT, RUN_RAG_GENERATION_EXPERIMENT, RUN_RETRIEVAL_EVALUATION, RUN_GENERATION_EVALUATION, RUN_SAVED_GENERATION_REEVALUATION, and RUN_END_TO_END_LIVE. The local-capture experiment separately uses RUN_END_TO_END_OFFLINE. Keep these unset for the deterministic command.
 
 Controlled-vector PostgreSQL tests use a unique temporary schema, require CREATE SCHEMA permission, and remove only that schema. They test field mapping, UTF-16 offsets, persistence across connections, UPSERT, incompatible metadata rollback, ranking/ties, Top-K, thresholds, filters, and empty results:
 
@@ -519,7 +519,53 @@ Manual inspection of saved K01/K13/K15/K16 is in `target/rag-experiments/generat
 - K15 withholds proration policy using CL-02's explicit warning, despite missing SC-01 in retrieval. The judge confuses annotation count and changes claim text; the response is rejected.
 - K16 declines the recipe question appropriately. Its judgment is accepted, with undefined grounding/citation metrics under the returned no-claims/no-citations decisions.
 
-No prompt, annotations, or validation rules were retuned to turn these rejected responses into accepted scores. Structured output guarantees JSON shape more effectively than reliable semantic judgment. A simpler calibrated judge task, better annotation/claim-boundary review, or an independently assessed judge would be future work; none is silently substituted into this run.
+No prompt, annotations, or validation rules were retuned during that original v1 run to turn rejected responses into accepted scores. Structured output guarantees JSON shape more effectively than reliable semantic judgment. The separate simplified replays below change the protocol explicitly while preserving these original results.
+
+#### Phase 06.2b — Judge Reliability (saved-answer replay, protocol v3)
+
+The simplified protocol addresses the failures without generating new answers. The original GenerationJudge, experiment, reports, and per-case answer files remain available. `SavedGenerationReevaluationTest` loads those captures and calls only `SimplifiedGenerationJudge`; generation/retrieval/DataSource beans are absent. It needs local Ollama but **no PostgreSQL connection or database credentials**. V1, v2, and v3 identify judge protocol revisions within this study; Phase 06.3 continues to analyze the original v1 outcomes separately.
+
+Changes to the model's task:
+
+- Return semantic decisions, a response category, and only the two subjective scores (correctness and relevance). Java calculates completeness, faithfulness, abstention accuracy, citation validity, citation support, and undefined values. The model no longer duplicates that arithmetic.
+- Required facts use fixed F0/F1/etc. keys; forbidden claims use separate X0/X1/etc. keys. A per-case schema and Java validation require exactly those keys, preventing missing/extra annotation indices.
+- Original nonblank answer lines receive A1/A2/etc. anchors. Claims can be short paraphrases attached to those units, avoiding brittle exact-quotation copying. The output has a required map entry for every unit, with a nonempty list of factual/non-factual decisions; multiple atomic claims in a unit remain possible.
+- Response categories distinguish a substantive answer from policy_unspecified, insufficient_context, and out_of_scope. Java maps the latter three to abstention. This makes withholding an unspecified policy explicit even when the response explains that limitation substantively.
+- Schema alternatives require nonempty evidence IDs for supported/contradicted claims and no evidence IDs for non-factual entries. These are existing validation requirements moved into the output schema, not automatic evidence assignment by Java.
+- Evidence IDs and citation labels are constrained to the saved input. Unknown IDs, missing unit/citation coverage, duplicate decisions, malformed JSON, null/wrong-type decisions, and model failures still produce errors. There is no repair call or automatic score substitution.
+
+Metric arithmetic and annotation granularity are unchanged. Citation support still counts the judge's proposed citation/claim links, not every retrieved source. Extraction may change with the prompt, so comparisons are not paired accuracy measurements. Removing exact-quote validation is an explicit tradeoff: valid anchors show which answer text a decision refers to, but Java does not prove that the paraphrase faithfully represents it or that every atomic assertion was extracted. Structural acceptance must be distinguished from semantic quality.
+
+New code reading order: `SimplifiedGenerationJudge` (input, schema, decisions) → `SavedGenerationAnswers` (capture verification) → `SimplifiedGenerationJudgeTest` / `SavedGenerationAnswersTest` → `SavedGenerationReevaluationTest` (replay and comparison). Existing metric/report classes are reused by converting validated v3 decisions into the same result records. Original retrieval/generation times in replay reports are historical; only judge latency is newly measured.
+
+```powershell
+mvn '-Dtest=SimplifiedGenerationJudgeTest,SavedGenerationAnswersTest' test
+$env:RUN_SAVED_GENERATION_REEVALUATION = 'true'
+mvn -Dtest=SavedGenerationReevaluationTest test
+Remove-Item Env:RUN_SAVED_GENERATION_REEVALUATION
+```
+
+Windows Git Bash: `RUN_SAVED_GENERATION_REEVALUATION=true mvn -Dtest=SavedGenerationReevaluationTest test`.
+
+The default input is `target/rag-experiments/generation-evaluation/generation-evaluation.json`. Set `RAG_SAVED_EVALUATION` to another preserved report if needed; its matching per-case answer files must be alongside it. Missing or inconsistent saved inputs fail explicitly, with no fallback generation. SHA-256 checks protect all original capture files before and after replay. Output is written separately under `target/rag-experiments/generation-evaluation-v3/`, including full JSON/Markdown reports, per-case schemas/inputs, and `comparison.json` / `comparison.md`. The first simplified replay is retained under `generation-evaluation-v2/`. Do not run `mvn clean` before replay unless those ignored captures have been backed up.
+
+Keep raw runtime reports, captured answers, contexts, judge prompts/responses, and local configuration out of the implementation commit. For local preservation, copy reports outside `target` into a directory excluded through `.git/info/exclude`, verify file hashes, and retain a snapshot of staged/unstaged/untracked work before switching branches. Only implementation, mocked-response tests, and aggregate findings belong in this Phase 06.2b change.
+
+Observed protocol acceptance on the same saved answers:
+
+| Protocol | Accepted | Rejected | Notes |
+| --- | ---: | ---: | --- |
+| Original v1 | 2/16 | 14 | Duplicate arithmetic, exact-copy requirements, annotation drift |
+| Simplified pilot v2 | 10/16 | 6 | Arithmetic/copy failures reduced; missing unit decisions and evidence remained |
+| Final simplified v3 | 13/16 | 3 | Fixed unit keys, response categories, evidence constraints in schema |
+
+V3 accepted 9/12 answerable cases, all three policy-gap cases, and the out-of-scope case. K01, K07, and K08 remain rejected for mixing factual and non-factual decisions within a unit that should be classified consistently. These remain errors, not low scores. Each replay makes one judge call per saved answer, without automatic retries. Both replay directories and the original run are retained; there were no new answer-generation calls in either replay.
+
+The accepted-subset v3 means are correctness 0.9692 (13 defined), faithfulness 0.8333 (13), completeness 0.9615 (13), relevance 0.9846 (13), abstention accuracy 0.5385 (13), deterministic citation validity 1.0 (14), and citation support 0.9545 (11). The denominators and model-extracted claim sets changed, so these numbers must not be interpreted as an improvement in the saved answers themselves. Mean judge latency was 4097.67 ms versus 10183.99 ms originally; this is an observation with warm-model/runtime effects and a shorter output budget, not a controlled performance benchmark.
+
+Manual replay review is in `target/rag-experiments/generation-evaluation-v3/manual-review.md`. K13 now correctly receives policy_unspecified, with all annotated facts/forbidden-claim decisions present. K15 still receives answer despite explicitly withholding an unspecified policy, producing an incorrect abstention result. Other accepted cases still show doubtful claim extraction or response categorization. This work improves **protocol reliability**, not proven semantic accuracy or judge independence. No annotations or saved answers were changed to improve scores.
+
+Finalization verification on `feature/judge-reliability`, based on the latest merged Phase 06.3 `main`: the deterministic regression suite passed with 147 passed, 20 skipped, zero failures/errors, including 11 SimplifiedGenerationJudgeTest cases and three SavedGenerationAnswersTest cases. All live experiment flags were disabled. No new replay/model calls were made; the acceptance rates above describe the preserved earlier captures. The saved-capture loader and its tests are already on `main` and are reused rather than duplicated. Finalization changes documentation only; the restored judge implementation and tests retain their existing behavior.
 
 ### Phase 06.3 — End-to-end evaluation
 
@@ -621,7 +667,7 @@ Representative inspection is recorded separately in `target/rag-experiments/end-
 
 Tests demonstrate static scenarios A-G, alternative evidence, duplicate sections, inconsistent captures, null denominators, multiple labels, judge failures, and exact same-answer reuse. The Python companion prints the same concepts using hand-written labels, without external dependencies. Source reading order: ContextBuilder / RagAnswer → RetrievalMetrics → ContextEvaluation → existing GenerationEvaluation / GenerationJudge → FailureAnalyzer → EndToEndEvaluation → EndToEndEvaluationTest → offline runner and report → optional live runner.
 
-Verification: all 20 new deterministic tests passed; the opt-in offline experiment passed separately for 16 cases. The working-tree regression command (including the separately retained local judge-replay tests) `mvn '-Dtest=*,!JChatMindV1Test,!LlmEvaluationTest' test` passed with 167 reported, 147 passed, 20 skipped, zero failures/errors. The two existing real-chat classes were excluded and opt-in flags were unset. An initial sandbox run stalled at Mockito initialization and was stopped; the successful rerun used the existing Maven escalation permission. The Python example executed all seven static scenarios. Live end-to-end execution remains unverified against actual services.
+Verification: all 20 new deterministic tests passed; the opt-in offline experiment passed separately for 16 cases. The regression command `mvn '-Dtest=*,!JChatMindV1Test,!LlmEvaluationTest' test` passed with 167 reported, 147 passed, 20 skipped, zero failures/errors. The two existing real-chat classes were excluded and opt-in flags were unset. An initial sandbox run stalled at Mockito initialization and was stopped; the successful rerun used the existing Maven escalation permission. The Python example executed all seven static scenarios. Live end-to-end execution remains unverified against actual services.
 
 Limits: labels do not measure semantic evidence completeness; source-metadata/prompt consistency is trace validation rather than entailment. Same-model semantic judgments can be wrong even when structurally accepted. Original invalid judges limit automatic assessment to two cases; no overall RAG pass rate is claimed. Offline latency values are inherited, not newly measured. Judge improvements, dataset changes, and later RAG phases are outside Phase 06.3.
 
