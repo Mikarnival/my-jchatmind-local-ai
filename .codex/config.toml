@@ -1,0 +1,6 @@
+# Project-local subagent request. Model, reasoning, permissions, and provider
+# inherit from the active parent session; no global configuration is changed.
+# Requires a supporting client and may require a fresh session to load.
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 3
