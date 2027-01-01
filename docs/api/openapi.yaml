@@ -1,0 +1,541 @@
+openapi: 3.0.3
+info:
+  title: JChatMind Web API
+  version: 0.1.0
+  description: >-
+    US-07.01 review contract. Business endpoints are not implemented yet.
+    Single-turn requests reuse the existing configured model and services.
+    No evaluation, indexing, database mutation or model installation is triggered by these APIs.
+    Errors are API-only. Unsupported methods return 405 application/problem+json with Allow and X-Request-Id;
+    see the common MethodNotAllowed response. Strict request JSON rejects scalar coercion and trailing values.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: Chat
+  - name: RAG
+  - name: Billing
+  - name: System
+  - name: Dashboard
+paths:
+  /api/chat:
+    post:
+      tags: [Chat]
+      operationId: chat
+      summary: One general-chat answer using the configured ChatClient
+      description: No shared conversation memory. Unknown request properties are ignored and cannot override the model.
+      requestBody:
+        $ref: '#/components/requestBodies/ChatInput'
+      responses:
+        '200':
+          $ref: '#/components/responses/ChatAnswer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/rag/query:
+    post:
+      tags: [RAG]
+      operationId: queryRag
+      summary: One answer and the evidence metadata from that same RagAnswer
+      description: >-
+        Requires rag-pgvector. A disabled capability returns 503; no-context abstention is a successful 200
+        with generationSkipped=true. No second retrieval, judge call, or automatic re-indexing occurs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RagQueryRequest'
+      responses:
+        '200':
+          description: Answer with retrieval/context/citation provenance
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RagQueryResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/billing/ask:
+    post:
+      tags: [Billing]
+      operationId: askBillingAgent
+      summary: Call the existing BillingAgent without changing tool-selection rules
+      description: No invented tool trace. Existing invoice tools are read-only; this is not Billing/RAG routing integration.
+      requestBody:
+        $ref: '#/components/requestBodies/ChatInput'
+      responses:
+        '200':
+          $ref: '#/components/responses/ChatAnswer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/system/status:
+    get:
+      tags: [System]
+      operationId: systemStatus
+      summary: Read-only dependency observations without generating text or embeddings
+      description: >-
+        Responds 200 even when DEGRADED. Disabled optional components do not count as failures.
+        Required components that are DOWN, NOT_CONFIGURED or UNKNOWN make the overall status DEGRADED.
+        Probe timeouts become component status, not a 504 for this endpoint. This is not a process-liveness probe.
+      responses:
+        '200':
+          description: Partial observations with explicit unavailable/unknown states
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemStatusResponse'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/models:
+    get:
+      tags: [System]
+      operationId: listModels
+      summary: Installed Ollama model names, separate from configured names
+      description: No pull, model loading, embedding, or generation. Installed does not mean loaded or healthy under generation.
+      responses:
+        '200':
+          description: Observed inventory and server configuration
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsResponse'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '504':
+          $ref: '#/components/responses/Timeout'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/dashboard/summary:
+    get:
+      tags: [Dashboard]
+      operationId: dashboardSummary
+      summary: Counts and explicitly sourced historical evaluation observations
+      description: >-
+        Returns 200 with null-valued unavailable metrics rather than failing the whole dashboard.
+        Never substitutes historical corpus counts for live database observations or mock values for missing data.
+        Does not run evaluations. Every historical metric retains its own report/run and contributing denominator.
+      responses:
+        '200':
+          description: Partial summary; null values must be presented as No Data/Not Available
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardSummaryResponse'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  headers:
+    RequestId:
+      description: Server-generated UUID; caller-supplied values are not trusted or echoed
+      schema:
+        type: string
+        format: uuid
+  requestBodies:
+    ChatInput:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ChatRequest'
+  responses:
+    ChatAnswer:
+      description: Successful single-turn reply
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ChatResponse'
+    MethodNotAllowed:
+      description: METHOD_NOT_ALLOWED; Allow lists supported methods for this resource
+      headers:
+        Allow:
+          description: Framework-supplied supported methods
+          schema: {type: string}
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+    UnsupportedMediaType:
+      description: UNSUPPORTED_MEDIA_TYPE; POST requests require application/json
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+    BadRequest:
+      description: VALIDATION_ERROR or MALFORMED_REQUEST; invalid data never reaches a service
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+    NotFound:
+      description: RESOURCE_NOT_FOUND, only when an upstream/domain failure confirms it
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+    BadGateway:
+      description: UPSTREAM_BAD_RESPONSE
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+    Unavailable:
+      description: CAPABILITY_DISABLED, DEPENDENCY_UNAVAILABLE or MODEL_UNAVAILABLE
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+    Timeout:
+      description: UPSTREAM_TIMEOUT
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+    InternalError:
+      description: INTERNAL_ERROR; no exception messages, stack traces or credentials in the response
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+  schemas:
+    ChatRequest:
+      type: object
+      required: [message]
+      additionalProperties: true
+      description: Unknown properties are ignored for forward compatibility and never override the configured model.
+      properties:
+        message:
+          type: string
+          minLength: 1
+          maxLength: 8000
+          description: Must contain a character not considered whitespace by Java String.isBlank; server length validation counts Java UTF-16 code units, not model tokens.
+    RagQueryRequest:
+      type: object
+      required: [question]
+      additionalProperties: true
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 8000
+          description: Nonblank per Java String.isBlank; UTF-16 code-unit limit; no trimming or prefix added at this boundary.
+        topK:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 20
+          default: 3
+          description: Omitted or null becomes 3. These are HTTP bounds; domain options are unchanged.
+        minimumSimilarity:
+          type: number
+          format: double
+          nullable: true
+          minimum: -1
+          maximum: 1
+          description: Omitted/null means no cutoff. NaN and infinities are invalid.
+        documentId:
+          type: string
+          nullable: true
+          maxLength: 128
+          description: >-
+            Omitted/null searches all documents. Runtime Java validation requires an initial Unicode letter/digit,
+            followed by Unicode letters/digits, ASCII spaces, dots, underscores or hyphens; at most 128 UTF-16 units.
+            Preserved exactly; paths, blank IDs, leading dots and other punctuation are unsupported.
+            This portable OpenAPI 3.0.3 schema intentionally omits the Java Unicode regex and is less restrictive
+            than runtime validation. Its maxLength counts Unicode characters; the runtime UTF-16 limit is authoritative.
+    ChatResponse:
+      type: object
+      required: [requestId, answer, model, durationMillis]
+      properties:
+        requestId: {type: string, format: uuid}
+        answer: {type: string}
+        model: {type: string, description: Server-configured chat model}
+        durationMillis: {type: number, format: double, minimum: 0, description: 'Wall time around the chat or agent call, including tool round trips for billing'}
+    RetrievedChunk:
+      type: object
+      required: [rank, chunkId, documentId, sectionIds, similarity]
+      properties:
+        rank: {type: integer, minimum: 1}
+        chunkId: {type: string}
+        documentId: {type: string}
+        sectionIds: {type: array, items: {type: string}}
+        similarity: {type: number, format: double, description: 'Observed score, not proof of relevance or truth'}
+    SuppliedSource:
+      type: object
+      required: [id, chunkId, documentId, sectionIds]
+      properties:
+        id: {type: string, description: 'Citation label actually supplied to the model, e.g. S1'}
+        chunkId: {type: string}
+        documentId: {type: string}
+        sectionIds: {type: array, items: {type: string}}
+    RagQueryResponse:
+      type: object
+      required: [requestId, answer, model, retrievedChunks, sources, citedSourceIds, invalidCitationIds, omittedChunkIds, contextCharacters, contextCharacterLimit, generationSkipped, retrievalMillis, generationMillis]
+      properties:
+        requestId: {type: string, format: uuid}
+        answer: {type: string}
+        model: {type: string}
+        retrievedChunks:
+          type: array
+          items: {$ref: '#/components/schemas/RetrievedChunk'}
+        sources:
+          type: array
+          description: Actual packed sources, which may be fewer than retrievedChunks
+          items: {$ref: '#/components/schemas/SuppliedSource'}
+        citedSourceIds: {type: array, items: {type: string}}
+        invalidCitationIds: {type: array, items: {type: string}}
+        omittedChunkIds: {type: array, items: {type: string}}
+        contextCharacters: {type: integer, minimum: 0}
+        contextCharacterLimit: {type: integer, minimum: 1}
+        generationSkipped: {type: boolean}
+        retrievalMillis: {type: number, format: double, minimum: 0}
+        generationMillis: {type: number, format: double, minimum: 0}
+    ComponentStatus:
+      type: object
+      required: [component, status, reason, model]
+      properties:
+        component: {type: string, enum: [OLLAMA, POSTGRESQL, PGVECTOR, BILLING_API, CHAT_MODEL, EMBEDDING_MODEL]}
+        status: {type: string, enum: [UP, DOWN, DISABLED, NOT_CONFIGURED, UNKNOWN]}
+        reason: {type: string, nullable: true, description: 'Safe reason code, never a raw exception'}
+        model: {type: string, nullable: true}
+    SystemStatusResponse:
+      type: object
+      required: [requestId, status, checkedAt, components]
+      properties:
+        requestId: {type: string, format: uuid}
+        status: {type: string, enum: [UP, DEGRADED]}
+        checkedAt: {type: string, format: date-time}
+        components:
+          type: array
+          description: Entries identify observations; an absent/unprobed component must never be treated as UP.
+          items: {$ref: '#/components/schemas/ComponentStatus'}
+    ModelsResponse:
+      type: object
+      required: [requestId, checkedAt, installedModels, configuredChatModel, configuredEmbeddingModel]
+      properties:
+        requestId: {type: string, format: uuid}
+        checkedAt: {type: string, format: date-time}
+        installedModels: {type: array, items: {type: string}}
+        configuredChatModel: {type: string}
+        configuredEmbeddingModel: {type: string}
+    MetricSource:
+      type: object
+      required: [type, reference, runId, measuredAt]
+      properties:
+        type: {type: string, enum: [KNOWLEDGE_FILES, DATABASE, CONFIGURATION, HISTORICAL_REPORT]}
+        reference: {type: string, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$', description: 'Safe logical source ID without dot-dot segments, not a machine-specific absolute path'}
+        runId: {type: string, nullable: true, description: Null when the historical artifact did not record an execution ID}
+        measuredAt: {type: string, format: date-time, nullable: true, description: 'Original observation time, never invented from filesystem mtime'}
+    DashboardMetric:
+      type: object
+      required: [value, unit, availability, reason, numerator, denominator, sampleCount, source]
+      description: >-
+        AVAILABLE requires finite non-negative value and null reason; ratios require consistent numerator/positive denominator.
+        Latency means require positive sampleCount. Non-AVAILABLE requires null value and nonblank reason.
+        A true zero is different from missing/undefined data. Counts are integers and dimensions positive integers.
+      properties:
+        value: {type: number, format: double, nullable: true, minimum: 0}
+        unit: {type: string, enum: [COUNT, DIMENSIONS, RATIO, MILLISECONDS]}
+        availability: {type: string, enum: [AVAILABLE, NO_DATA, NOT_AVAILABLE, NOT_APPLICABLE]}
+        reason: {type: string, nullable: true}
+        numerator: {type: integer, format: int64, nullable: true, minimum: 0}
+        denominator: {type: integer, format: int64, nullable: true, minimum: 0}
+        sampleCount: {type: integer, format: int64, nullable: true, minimum: 0, description: Contributing latency observations; not the number of validated semantic judgments}
+        source: {$ref: '#/components/schemas/MetricSource'}
+    KnowledgeFileCount:
+      allOf:
+        - $ref: '#/components/schemas/DashboardMetric'
+        - type: object
+          properties:
+            unit: {type: string, enum: [COUNT]}
+            source:
+              allOf:
+                - $ref: '#/components/schemas/MetricSource'
+                - type: object
+                  properties:
+                    type: {type: string, enum: [KNOWLEDGE_FILES]}
+    DatabaseCount:
+      allOf:
+        - $ref: '#/components/schemas/DashboardMetric'
+        - type: object
+          properties:
+            unit: {type: string, enum: [COUNT]}
+            source:
+              allOf:
+                - $ref: '#/components/schemas/MetricSource'
+                - type: object
+                  properties:
+                    type: {type: string, enum: [DATABASE]}
+    DatabaseDimensions:
+      allOf:
+        - $ref: '#/components/schemas/DashboardMetric'
+        - type: object
+          properties:
+            unit: {type: string, enum: [DIMENSIONS]}
+            source:
+              allOf:
+                - $ref: '#/components/schemas/MetricSource'
+                - type: object
+                  properties:
+                    type: {type: string, enum: [DATABASE]}
+    HistoricalRatio:
+      allOf:
+        - $ref: '#/components/schemas/DashboardMetric'
+        - type: object
+          properties:
+            unit: {type: string, enum: [RATIO]}
+            value: {type: number, format: double, nullable: true, minimum: 0, maximum: 1}
+            source:
+              allOf:
+                - $ref: '#/components/schemas/MetricSource'
+                - type: object
+                  properties:
+                    type: {type: string, enum: [HISTORICAL_REPORT]}
+    HistoricalLatency:
+      allOf:
+        - $ref: '#/components/schemas/DashboardMetric'
+        - type: object
+          properties:
+            unit: {type: string, enum: [MILLISECONDS]}
+            source:
+              allOf:
+                - $ref: '#/components/schemas/MetricSource'
+                - type: object
+                  properties:
+                    type: {type: string, enum: [HISTORICAL_REPORT]}
+    KnowledgeBaseSummary:
+      type: object
+      required: [documentCount, indexedDocumentCount, chunkCount, embeddingDimensions]
+      properties:
+        documentCount: {$ref: '#/components/schemas/KnowledgeFileCount'}
+        indexedDocumentCount: {$ref: '#/components/schemas/DatabaseCount'}
+        chunkCount: {$ref: '#/components/schemas/DatabaseCount'}
+        embeddingDimensions: {$ref: '#/components/schemas/DatabaseDimensions'}
+    EvaluationSummary:
+      type: object
+      required: [toolExactMatch, requiredFactMatch, currencyCompliance, overallPassRate]
+      properties:
+        toolExactMatch: {$ref: '#/components/schemas/HistoricalRatio'}
+        requiredFactMatch: {$ref: '#/components/schemas/HistoricalRatio'}
+        currencyCompliance: {$ref: '#/components/schemas/HistoricalRatio'}
+        overallPassRate: {$ref: '#/components/schemas/HistoricalRatio'}
+    PerformanceSummary:
+      type: object
+      required: [retrievalLatency, generationLatency, judgeLatency]
+      properties:
+        retrievalLatency: {$ref: '#/components/schemas/HistoricalLatency'}
+        generationLatency: {$ref: '#/components/schemas/HistoricalLatency'}
+        judgeLatency: {$ref: '#/components/schemas/HistoricalLatency'}
+    DashboardSummaryResponse:
+      type: object
+      required: [requestId, observedAt, knowledgeBase, evaluation, performance]
+      properties:
+        requestId: {type: string, format: uuid}
+        observedAt: {type: string, format: date-time, description: 'Summary read time, not the timestamp of historical measurements'}
+        knowledgeBase: {$ref: '#/components/schemas/KnowledgeBaseSummary'}
+        evaluation: {$ref: '#/components/schemas/EvaluationSummary'}
+        performance: {$ref: '#/components/schemas/PerformanceSummary'}
+    FieldViolation:
+      type: object
+      required: [field, message]
+      properties:
+        field: {type: string}
+        message: {type: string}
+    ApiProblem:
+      type: object
+      required: [type, title, status, detail, instance, code, requestId, errors]
+      properties:
+        type: {type: string, format: uri, description: Stable urn:jchatmind:problem:<kebab-case-code>}
+        title: {type: string}
+        status: {type: integer, minimum: 400, maximum: 599}
+        detail: {type: string, description: 'Fixed public message, not upstream exception text'}
+        instance: {type: string, format: uri, description: 'Unique urn:uuid:<requestId>, without query strings or local paths'}
+        code:
+          type: string
+          enum: [VALIDATION_ERROR, MALFORMED_REQUEST, RESOURCE_NOT_FOUND, METHOD_NOT_ALLOWED, UNSUPPORTED_MEDIA_TYPE, CAPABILITY_DISABLED, DEPENDENCY_UNAVAILABLE, MODEL_UNAVAILABLE, UPSTREAM_TIMEOUT, UPSTREAM_BAD_RESPONSE, HTTP_ERROR, INTERNAL_ERROR]
+        requestId: {type: string, format: uuid}
+        errors:
+          type: array
+          description: Sorted field errors without rejected values; empty for non-validation failures
+          items: {$ref: '#/components/schemas/FieldViolation'}

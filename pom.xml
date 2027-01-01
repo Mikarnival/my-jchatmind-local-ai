@@ -87,6 +87,12 @@
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
 
+        <!-- HTTP request DTO validation; existing agent/RAG services remain unchanged. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
         <!-- Cucumber step definitions -->
         <dependency>
             <groupId>io.cucumber</groupId>

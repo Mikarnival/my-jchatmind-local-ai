@@ -45,11 +45,8 @@ jobs:
           java-version: '17'
           cache: maven
 
-      - name: Print test strategy placeholder
-        run: echo "Test job is ready. Add CI-safe tests before enabling full test execution."
-
       - name: Run CI-safe tests
         run:
           mvn -B
-          -Dtest=AgentStateTest,JChatMindV1UnitTest,RunCucumberTest
+          -Dtest=AgentStateTest,JChatMindV1UnitTest,RunCucumberTest,ApiRequestValidationTest,ApiResponseContractTest,ApiExceptionHandlerTest,OpenApiContractTest,ApiMvcConfigurationTest
           test
