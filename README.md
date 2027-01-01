@@ -671,6 +671,20 @@ Verification: all 20 new deterministic tests passed; the opt-in offline experime
 
 Limits: labels do not measure semantic evidence completeness; source-metadata/prompt consistency is trace validation rather than entailment. Same-model semantic judgments can be wrong even when structurally accepted. Original invalid judges limit automatic assessment to two cases; no overall RAG pass rate is claimed. Offline latency values are inherited, not newly measured. Judge improvements, dataset changes, and later RAG phases are outside Phase 06.3.
 
+### Phase 07 / US-07.01 — Web API foundation
+
+The review contract is [docs/api/openapi.yaml](docs/api/openapi.yaml), with definitions and Dashboard source mappings
+in [docs/api/README.md](docs/api/README.md). Request/response DTOs, Bean Validation, request IDs and sanitized ProblemDetail
+handling live under `com.mika.jchatmind.web`. Existing ChatClient, BillingAgent, RagService and evaluation code are reused
+without changes. The only new dependency is Spring Boot's managed validation starter.
+
+The six business endpoints are **contract-only** until US-07.02. MockMvc routes exist only in tests. No frontend,
+status probe, report reader, evaluation execution or database indexing is implemented by this story. Dashboard metrics
+distinguish live sources from historical artifacts and require null plus a reason for unavailable/undefined values.
+
+Run the API boundary tests with `mvn '-Dtest=ApiRequestValidationTest,ApiResponseContractTest,ApiExceptionHandlerTest,OpenApiContractTest,ApiMvcConfigurationTest' test`.
+The CI-safe test job includes all five API boundary/contract test classes.
+
 ## Current limitations and roadmap
 
 - Exact search suits the small corpus; scalability is not evaluated.
